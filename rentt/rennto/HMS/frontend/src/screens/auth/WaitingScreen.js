@@ -1,0 +1,420 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  Image,
+  TouchableOpacity,
+  Alert,
+  Animated,
+  Platform,
+  StatusBar,
+} from "react-native";
+import BASE_URL, { WS_BASE_URL } from "@/src/config/Api";
+import { useLanguage } from "../../utils/LanguageContext";
+
+export default function WaitingScreen({ navigation, route }) {
+  const { t } = useLanguage();
+  const email = route?.params?.email || global.ownerEmail || "";
+
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState("pending");
+  const [reason, setReason] = useState("");
+  const [wsStatus, setWsStatus] = useState("connecting");
+
+  const [banner, setBanner] = useState(null);
+  const bannerAnim = useRef(new Animated.Value(-150)).current;
+
+  const wsRef = useRef(null);
+  const reconnectTimer = useRef(null);
+  const fallbackTimer = useRef(null);
+  const isMounted = useRef(true);
+  const retryCount = useRef(0);
+  const MAX_RETRIES = 5;
+
+  const showBanner = (message, color) => {
+    if (!isMounted.current) return;
+    setBanner({ message, color });
+    Animated.spring(bannerAnim, {
+      toValue: 0,
+      useNativeDriver: true,
+    }).start();
+
+    setTimeout(() => {
+      if (!isMounted.current) return;
+      Animated.timing(bannerAnim, {
+        toValue: -150,
+        duration: 300,
+        useNativeDriver: true,
+      }).start(() => {
+        if (isMounted.current) setBanner(null);
+      });
+    }, 4000);
+  };
+
+  const navigateAfterDelay = (screen, delay = 2000) => {
+    setTimeout(() => {
+      if (isMounted.current) {
+        if (wsRef.current) {
+          wsRef.current.onclose = null;
+          wsRef.current.close();
+          wsRef.current = null;
+        }
+        navigation.replace(screen);
+      }
+    }, delay);
+  };
+
+  const fetchSuspensionReason = async () => {
+    try {
+      if (!isMounted.current || !email) return;
+      const res = await fetch(`${BASE_URL}/api/get_suspension_reason/${encodeURIComponent(email)}/`);
+      const data = res.ok ? await res.json() : {};
+      if (isMounted.current) setReason(data.reason || "");
+    } catch (err) {
+      console.log("[WaitingScreen] fetchSuspensionReason error:", err);
+    }
+  };
+
+  const fetchInitialStatus = async () => {
+    try {
+      if (!isMounted.current || !email) return;
+
+      const res = await fetch(`${BASE_URL}/api/check-owner-status/${encodeURIComponent(email)}/`);
+      const data = res.ok ? await res.json() : {};
+
+      if (!isMounted.current) return;
+
+      if (data.status === "active") {
+        setStatus("active");
+        if (wsRef.current) {
+          wsRef.current.onclose = null;
+          wsRef.current.close();
+          wsRef.current = null;
+        }
+        navigation.replace("OwnerLoginScreen");
+        return;
+      }
+
+      if (data.status === "suspend") {
+        setStatus("suspend");
+        await fetchSuspensionReason();
+      }
+
+      setTimeLeft(Number(data.time_left_seconds) || 0);
+    } catch (err) {
+      console.log("[WaitingScreen] fetchInitialStatus error:", err);
+    } finally {
+      if (isMounted.current) setLoading(false);
+    }
+  };
+
+  const connectWebSocket = () => {
+    if (!email || !isMounted.current || wsRef.current) return;
+
+    const socketUrl = `${WS_BASE_URL}/ws/owner-status/${encodeURIComponent(email)}/`;
+    console.log("[WaitingScreen] WS connecting →", socketUrl);
+
+    const ws = new WebSocket(socketUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      console.log("[WaitingScreen] WS ✅ open");
+      if (isMounted.current) {
+        setWsStatus("open");
+        retryCount.current = 0;
+      }
+    };
+
+    ws.onmessage = async (e) => {
+      try {
+        if (!isMounted.current) return;
+        const msg = JSON.parse(e.data);
+        console.log("[WaitingScreen] WS 📨 message:", msg);
+
+        if (msg.type === "status_update") {
+          if (msg.status === "active") {
+            setStatus("active");
+            showBanner(t("approved_msg") || "🎉 Your account has been Approved!", "#10b981");
+            navigateAfterDelay("OwnerLoginScreen", 2000);
+          } else if (msg.status === "suspend") {
+            setStatus("suspend");
+            const wsReason = msg.reason || "";
+            if (wsReason) {
+              setReason(wsReason);
+            } else {
+              setTimeout(() => fetchSuspensionReason(), 300);
+            }
+            showBanner(t("suspended_msg") || "⛔ Your account has been Suspended.", "#ef4444");
+          }
+        }
+      } catch (err) {
+        console.log("[WaitingScreen] WS parse error:", err);
+      }
+    };
+
+    ws.onerror = (err) => {
+      console.log("[WaitingScreen] WS ⚠️ error:", err.message);
+      if (isMounted.current) setWsStatus("error");
+    };
+
+    ws.onclose = (e) => {
+      console.log("[WaitingScreen] WS ❌ closed (code:", e.code, ")");
+      wsRef.current = null;
+      if (!isMounted.current) return;
+
+      setWsStatus("closed");
+
+      if (retryCount.current < MAX_RETRIES) {
+        retryCount.current += 1;
+        reconnectTimer.current = setTimeout(() => {
+          console.log(`[WaitingScreen] WS 🔄 reconnecting (${retryCount.current}/${MAX_RETRIES})…`);
+          connectWebSocket();
+        }, 5000);
+      } else {
+        console.log("[WaitingScreen] ⚠️ Max retries reached. Using REST fallback polling.");
+      }
+    };
+  };
+
+  useEffect(() => {
+    isMounted.current = true;
+    if (!email) {
+      setLoading(false);
+      return;
+    }
+
+    fetchInitialStatus();
+    connectWebSocket();
+
+    // REST Fallback polling (every 30s)
+    fallbackTimer.current = setInterval(() => {
+      // Only poll if WebSocket is not open
+      if (wsStatus !== "open") {
+        console.log("[WaitingScreen] 🕒 Fallback status check...");
+        fetchInitialStatus();
+      }
+    }, 30000);
+
+    return () => {
+      isMounted.current = false;
+      clearTimeout(reconnectTimer.current);
+      clearInterval(fallbackTimer.current);
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [email, wsStatus]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : prev));
+    }, 1000);
+
+    return () => clearInterval(id);
+  }, []);
+
+  const formatTime = (v) => String(v).padStart(2, "0");
+  const hours = Math.floor(timeLeft / 3600);
+  const minutes = Math.floor((timeLeft % 3600) / 60);
+  const seconds = timeLeft % 60;
+
+  const handleReRegister = async () => {
+    try {
+      if (!isMounted.current) return;
+      const res = await fetch(`${BASE_URL}/api/get_suspension_reason/${encodeURIComponent(email)}/`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        navigation.replace("OwnerRegistrationScreen");
+      } else {
+        Alert.alert(t("error") || "Error", t("clear_suspension_error") || "Failed to clear suspension record. Please try again.");
+      }
+    } catch {
+      Alert.alert(t("error") || "Error", t("network_error") || "Network error. Please try again.");
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.title}>{t("loading") || "Loading..."}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {banner && (
+        <Animated.View
+          style={[
+            styles.banner,
+            {
+              backgroundColor: banner.color,
+              transform: [{ translateY: bannerAnim }],
+            },
+          ]}
+        >
+          <Text style={styles.bannerText}>{banner.message}</Text>
+        </Animated.View>
+      )}
+
+      {status === "suspend" ? (
+        <View style={styles.reasonContainer}>
+          <Text style={styles.suspendIcon}>⛔</Text>
+          <Text style={styles.title}>{t("account_suspended") || "Account Suspended"}</Text>
+          {reason ? (
+            <Text style={styles.reasonText}>{(t("reason_label") || "Reason: {reason}").replace("{reason}", reason)}</Text>
+          ) : (
+            <Text style={styles.reasonText}>{t("not_accepted_msg") || "Your account application was not accepted."}</Text>
+          )}
+          <TouchableOpacity style={styles.reRegisterButton} onPress={handleReRegister}>
+            <Text style={styles.reRegisterButtonText}>{t("re_register") || "Re-Register"}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <>
+          <Image
+            source={require("../../../assets/images/hourglass.png")}
+            style={styles.image}
+            resizeMode="contain"
+          />
+
+          <Text style={styles.title}>{t("account_under_review") || "Account Under Review"}</Text>
+          <Text style={styles.subtitle}>{t("review_time_msg") || "We will get back to you within 2 days"}</Text>
+
+          <Text style={styles.timer}>
+            {formatTime(hours)}h : {formatTime(minutes)}m : {formatTime(seconds)}s
+          </Text>
+
+          <View style={styles.wsIndicatorRow}>
+            <View
+              style={[
+                styles.wsIndicatorDot,
+                { backgroundColor: wsStatus === "open" ? "#10b981" : "#f59e0b" },
+              ]}
+            />
+            <Text style={styles.wsIndicatorText}>
+              {wsStatus === "open" ? (t("live_updates_active") || "Live updates active") : (t("connecting_server") || "Connecting to server...")}
+            </Text>
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 20,
+  },
+  banner: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingTop: Platform.OS === "ios" ? 45 : (StatusBar.currentHeight || 0) + 10,
+    paddingBottom: 15,
+    paddingHorizontal: 20,
+    zIndex: 1000,
+    alignItems: "center",
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+  },
+  bannerText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  image: {
+    width: 180,
+    height: 180,
+    marginBottom: 30,
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: "bold",
+    color: "#1e293b",
+    textAlign: "center",
+  },
+  subtitle: {
+    marginTop: 15,
+    fontSize: 16,
+    color: "#64748b",
+    textAlign: "center",
+    lineHeight: 24,
+  },
+  timer: {
+    marginTop: 30,
+    fontSize: 24,
+    color: "#3094c7",
+    fontWeight: "bold",
+    backgroundColor: "#e0f2fe",
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  wsIndicatorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 40,
+  },
+  wsIndicatorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8,
+  },
+  wsIndicatorText: {
+    fontSize: 12,
+    color: "#94a3b8",
+    fontWeight: "500",
+  },
+  reasonContainer: {
+    paddingHorizontal: 20,
+    alignItems: "center",
+  },
+  suspendIcon: {
+    fontSize: 52,
+    marginBottom: 12,
+  },
+  reasonText: {
+    marginTop: 15,
+    fontSize: 18,
+    color: "#ef4444",
+    textAlign: "center",
+    fontWeight: "500",
+    lineHeight: 26,
+  },
+  reRegisterButton: {
+    marginTop: 35,
+    backgroundColor: "#3094c7",
+    paddingVertical: 14,
+    paddingHorizontal: 35,
+    borderRadius: 12,
+    elevation: 4,
+    shadowColor: "#3094c7",
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  reRegisterButtonText: {
+    color: "#fff",
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+});
+
+
+
+

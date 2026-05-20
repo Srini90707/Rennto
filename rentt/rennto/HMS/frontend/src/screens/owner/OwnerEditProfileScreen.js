@@ -8,12 +8,14 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import COLORS from "../../theme/colors";
 import BASE_URL from "@/src/config/Api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
 
 export default function OwnerEditProfileScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
@@ -24,6 +26,7 @@ export default function OwnerEditProfileScreen({ navigation }) {
     email: "",
     property_name: "",
     area: "",
+    image: "",
   });
 
   useEffect(() => {
@@ -43,12 +46,93 @@ export default function OwnerEditProfileScreen({ navigation }) {
           email: data.step1.email,
           property_name: data.step1.property_name || "",
           area: data.step1.area || "",
+          image: data.step1.owner_img_field || "",
         });
       }
     } catch (error) {
       console.error(error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const showImageOptions = () => {
+    Alert.alert(
+      "Profile Photo",
+      "Choose an option to update your profile photo:",
+      [
+        { text: "Take Photo", onPress: takePhoto },
+        { text: "Choose from Gallery", onPress: pickImage },
+        { text: "Cancel", style: "cancel" },
+      ]
+    );
+  };
+
+  const pickImage = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (!result.canceled) {
+        uploadProfileImage(result.assets[0].uri);
+      }
+    } catch (error) {
+      console.error("Pick image error:", error);
+    }
+  };
+
+  const takePhoto = async () => {
+    try {
+      const result = await ImagePicker.launchCameraAsync({
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (!result.canceled) {
+        uploadProfileImage(result.assets[0].uri);
+      }
+    } catch (error) {
+      console.error("Take photo error:", error);
+    }
+  };
+
+  const uploadProfileImage = async (uri) => {
+    setSaving(true);
+    try {
+      const email = await AsyncStorage.getItem("ownerEmail");
+      if (!email) return;
+
+      const formData = new FormData();
+      const filename = uri.split("/").pop();
+      const match = /\.(\w+)$/.exec(filename);
+      const type = match ? `image/${match[1]}` : "image/jpeg";
+      formData.append("owner_img_field", {
+        uri: uri,
+        name: filename,
+        type: type,
+      });
+
+      const response = await fetch(`${BASE_URL}/api/owner_profile_update/${encodeURIComponent(email.trim())}/`, {
+        method: "PUT",
+        body: formData,
+      });
+
+      if (response.ok) {
+        setOwnerData(prev => ({ ...prev, image: uri }));
+        Alert.alert("Success", "Profile picture updated successfully");
+      } else {
+        Alert.alert("Error", "Failed to upload image");
+      }
+    } catch (error) {
+      console.error("Upload error:", error);
+      Alert.alert("Error", "Something went wrong during image upload");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -99,6 +183,25 @@ export default function OwnerEditProfileScreen({ navigation }) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
+        {/* PROFILE IMAGE SECTION */}
+        <View style={styles.imageSection}>
+          <TouchableOpacity style={styles.avatarWrapper} onPress={showImageOptions} activeOpacity={0.8}>
+            {ownerData.image ? (
+              <Image source={{ uri: ownerData.image }} style={styles.avatar} />
+            ) : (
+              <View style={styles.avatarPlaceholder}>
+                <Text style={styles.avatarLetter}>
+                  {ownerData.name ? ownerData.name.charAt(0).toUpperCase() : "O"}
+                </Text>
+              </View>
+            )}
+            <View style={styles.editBadge}>
+              <Ionicons name="camera" size={18} color="white" />
+            </View>
+          </TouchableOpacity>
+          <Text style={styles.changePhotoText}>Tap to change photo</Text>
+        </View>
+
         <View style={styles.inputGroup}>
           <Text style={styles.label}>Full Name</Text>
           <TextInput
@@ -193,6 +296,62 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 20,
+  },
+  imageSection: {
+    alignItems: "center",
+    marginBottom: 24,
+  },
+  avatarWrapper: {
+    position: "relative",
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  avatar: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 2,
+    borderColor: "#FFF",
+  },
+  avatarPlaceholder: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: "#F5F3FF",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "#FFF",
+  },
+  avatarLetter: {
+    fontSize: 36,
+    fontWeight: "800",
+    color: COLORS.PRIMARY,
+  },
+  editBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    backgroundColor: COLORS.PRIMARY,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "#FFF",
+  },
+  changePhotoText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.PRIMARY,
+    marginTop: 8,
   },
   inputGroup: {
     marginBottom: 20,

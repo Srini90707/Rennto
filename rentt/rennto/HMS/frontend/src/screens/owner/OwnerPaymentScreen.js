@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, Alert, ActivityIndicator, Animated, StatusBar, Platform, Dimensions, TextInput, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, Alert, ActivityIndicator, Animated, StatusBar, Platform, Dimensions, TextInput, Image, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -8,6 +8,8 @@ import axios from 'axios';
 import BASE_URL from '../../config/Api';
 import { Svg, Circle, G, Line, Path, Rect } from 'react-native-svg';
 import { useLanguage } from '../../utils/LanguageContext';
+import * as DocumentPicker from 'expo-document-picker';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 const { width, height } = Dimensions.get('window');
 
@@ -37,6 +39,7 @@ const COLORS = {
 const OwnerPaymentScreen = () => {
   const { t } = useLanguage();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tenantData, setTenantData] = useState(DEFAULT_TENANT_DATA);
   const [stats, setStats] = useState({
     collected: 45000,
@@ -49,8 +52,9 @@ const OwnerPaymentScreen = () => {
   const [selectedMonth, setSelectedMonth] = useState('May 2025');
   const [filterTab, setFilterTab] = useState('all');
   const [showPendingModal, setShowPendingModal] = useState(false);
+  const [showUpiModal, setShowUpiModal] = useState(false);
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [showFilterModal, setShowFilterModal] = useState(false);
-  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showMessageModal, setShowMessageModal] = useState(false);
   const [selectedTenant, setSelectedTenant] = useState(null);
   const [customMessage, setCustomMessage] = useState('');
@@ -80,32 +84,161 @@ const OwnerPaymentScreen = () => {
 const [verificationQueue, setVerificationQueue] = useState([]);
 const [selectedScreenshot, setSelectedScreenshot] = useState(null);
 
+  // UPI and QR State
+  const [upiId, setUpiId] = useState("");
+  const [qrCode, setQrCode] = useState(null); // URL from backend
+  const [newQrCode, setNewQrCode] = useState(null); // Newly picked asset
+  const [savingBank, setSavingBank] = useState(false);
+  const [loadingBank, setLoadingBank] = useState(false);
+  const [hasInitialized, setHasInitialized] = useState(false);
+  const [isSetupMode, setIsSetupMode] = useState(false);
+  const [setupDismissed, setSetupDismissed] = useState(false);
+  const [ownerNotifs, setOwnerNotifs] = useState([]);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
+  const [upiError, setUpiError] = useState("");
+  const [qrError, setQrError] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [phoneError, setPhoneError] = useState("");
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  // UPI Validation helper
+  const validateUpi = (id) => {
+    const upiRegex = /^[0-9]{10}@[a-zA-Z]{2,}$/;
+    if (!id) return "UPI ID is required";
+    if (id.length < 10) return "Enter 10 digit number";
+    if (!id.includes('@')) return "Add @ after number";
+    if (!upiRegex.test(id)) return "Invalid format (10digits@bank)";
+    return "";
+  };
+
+  const validatePhone = (phone) => {
+    if (!phone) return "Phone number is required";
+    if (phone.length !== 10) return "Enter 10 digit number";
+    return "";
+  };
+
+  const handlePhoneChange = (text) => {
+    // Only allow digits and limit to 10
+    const cleaned = text.replace(/[^0-9]/g, '').slice(0, 10);
+    setPhoneNumber(cleaned);
+    setPhoneError(validatePhone(cleaned));
+  };
+
+  const handleUpiChange = (text) => {
+    let formatted = text;
+    
+    // If length is 10 or less, only allow numbers
+    if (text.length <= 10) {
+      formatted = text.replace(/[^0-9]/g, '');
+    } else {
+      // After 10 characters
+      const phonePart = text.slice(0, 10).replace(/[^0-9]/g, '');
+      let restPart = text.slice(10);
+      
+      // In the rest part:
+      // 1. No more numbers allowed ("numbers stop")
+      // 2. Only letters and @ allowed
+      restPart = restPart.replace(/[^a-zA-Z@]/g, '');
+      
+      // Ensure only one @ is allowed
+      const atIndex = restPart.indexOf('@');
+      if (atIndex !== -1) {
+        const beforeAt = restPart.slice(0, atIndex).replace(/@/g, '');
+        const afterAt = restPart.slice(atIndex + 1).replace(/@/g, '');
+        restPart = beforeAt + '@' + afterAt;
+      }
+      
+      formatted = phonePart + restPart;
+    }
+    
+    setUpiId(formatted);
+    setUpiError(validateUpi(formatted));
+  };
 
   useEffect(() => {
-    fetchPayments();
+    const initializeData = async () => {
+      let upi = "";
+      let qr = null;
+
+      try {
+        const email = await AsyncStorage.getItem("ownerEmail");
+        if (email) {
+          // 1. Check local storage first for speed
+          const setupStatus = await AsyncStorage.getItem(`setup_complete_${email}`);
+          
+          // 2. Fetch from server to be sure
+          const response = await fetch(`${BASE_URL}/api/owner_data/${encodeURIComponent(email.trim())}/`);
+          const data = await response.json();
+          
+          if (response.ok && data.step1) {
+            upi = data.step1.upiId || "";
+            qr = data.step1.qrCode || null;
+            const phone = data.step1.phoneNumber || "";
+            setUpiId(upi);
+            setPhoneNumber(phone);
+            setQrCode(qr ? (qr.startsWith('http') ? qr : `${BASE_URL}${qr}`) : null);
+            
+            // If server has data, it means setup was done elsewhere or previously
+            if (upi || qr) {
+              await AsyncStorage.setItem(`setup_complete_${email}`, "true");
+            }
+          }
+
+          // 3. Final decision: If we have local flag OR server data, skip setup
+          if (setupStatus === "true" || upi || qr) {
+            setIsSetupMode(false);
+          } else {
+            setIsSetupMode(true);
+          }
+        }
+      } catch (error) {
+        console.log("Init fetch error:", error);
+      }
+
+      await fetchPayments();
+      setHasInitialized(true);
+    };
+    initializeData();
     
     // Background polling for payment updates
     const pollId = setInterval(() => {
       fetchPayments(true);
     }, 10000);
 
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start();
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 600,
+        useNativeDriver: true,
+      }),
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.2,
+            duration: 1500,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1500,
+            useNativeDriver: true,
+          }),
+        ])
+      )
+    ]).start();
 
     return () => clearInterval(pollId);
   }, []);
 
   const fetchPayments = async (isBackground = false) => {
     try {
-      if (!isBackground) setLoading(true);
+      if (!isBackground && !refreshing) setLoading(true);
       const email = await AsyncStorage.getItem('ownerEmail');
       if (!email) {
         if (!isBackground) setLoading(false);
+        setRefreshing(false);
         return;
       }
 
@@ -113,6 +246,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
       const data = response.data;
       if (!Array.isArray(data)) {
         if (!isBackground) setLoading(false);
+        setRefreshing(false);
         return;
       }
 
@@ -129,9 +263,10 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
           status: item.status === 'SUCCESS' ? 'paid' : 'due',
           paidDate: item.status === 'SUCCESS' ? date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : null,
           paymentMethod: item.payment_screenshot ? 'UPI' : (item.status === 'SUCCESS' ? 'Cash' : null),
-          payment_screenshot: item.payment_screenshot,
+          payment_screenshot: item.payment_screenshot ? (item.payment_screenshot.startsWith('http') ? item.payment_screenshot : `${BASE_URL}${item.payment_screenshot}`) : null,
           txn_ref: item.txn_ref,
-          tenant_email: item.tenant_email
+          tenant_email: item.tenant_email,
+          description: item.description // Get the tenant message/note
         };
       });
 
@@ -142,16 +277,32 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
         if (!seenRefs.has(item.txn_ref)) {
           seenRefs.add(item.txn_ref);
           uniqueData.push(item);
-          if (!item.tenant_email) {
-            console.log(`[DEBUG] Tenant ${item.name} is missing an email!`);
-          }
         }
       });
 
       setTenantData(uniqueData);
 
+      // Detect new messages/notifications from tenants
+      const newNotifs = uniqueData
+        .filter(item => item.description)
+        .map(item => ({
+          id: item.txn_ref,
+          tenantName: item.name,
+          message: item.description,
+          type: item.payment_screenshot ? 'Digital Proof' : 'Cash Report',
+          amount: item.amount,
+          date: item.dueDate
+        }));
+      
+      setOwnerNotifs(newNotifs);
+
+      // Only show popup if there are new notifications and not already showing
+      if (newNotifs.length > ownerNotifs.length && !isBackground) {
+        setNotifModalVisible(true);
+      }
+
       // Populate verification queue with payments that have screenshots but are still pending
-      const queue = formattedData
+      const queue = uniqueData
         .filter(item => item.payment_screenshot && item.status === 'due')
         .map(item => ({
           id: item.id,
@@ -188,6 +339,140 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
       Alert.alert('Error', 'Failed to fetch payment details.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchPayments(false);
+  };
+
+  const fetchBankDetails = async () => {
+    try {
+      setLoadingBank(true);
+      const email = await AsyncStorage.getItem("ownerEmail");
+      if (!email) {
+        setLoadingBank(false);
+        return;
+      }
+      const response = await fetch(`${BASE_URL}/api/owner_data/${encodeURIComponent(email.trim())}/`);
+      const data = await response.json();
+      if (response.ok && data.step1) {
+        setUpiId(data.step1.upiId || "");
+        setPhoneNumber(data.step1.phoneNumber || "");
+        const qr = data.step1.qrCode;
+        setQrCode(qr ? (qr.startsWith('http') ? qr : `${BASE_URL}${qr}`) : null);
+      }
+    } catch (error) {
+      console.log("Fetch bank error:", error);
+    } finally {
+      setLoadingBank(false);
+    }
+  };
+
+  const pickQrCode = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: "image/*",
+    });
+
+    if (!res.canceled && res.assets && res.assets.length > 0) {
+      const asset = res.assets[0];
+      if (asset.size > 5242880) {
+        Alert.alert("Error", "Image size limit is 5MB");
+      } else {
+        setNewQrCode(asset);
+        // Visual feedback for picking
+        Alert.alert("Success", "QR Code selected! Click 'Save' to update.");
+      }
+    }
+  };
+
+  const handleSaveBank = async () => {
+    const upiErr = validateUpi(upiId);
+    const phoneErr = validatePhone(phoneNumber);
+    const hasQr = newQrCode || qrCode;
+    
+    if (upiErr || phoneErr || !hasQr) {
+      if (upiErr) setUpiError(upiErr);
+      if (phoneErr) setPhoneError(phoneErr);
+      if (!hasQr) setQrError("Upload Screenshot");
+      Alert.alert("Required Fields", "Please fix the errors above to continue.");
+      return;
+    }
+
+    setSavingBank(true);
+    try {
+      const email = await AsyncStorage.getItem("ownerEmail");
+      if (!email) return;
+
+      const formData = new FormData();
+      formData.append("upiId", upiId);
+      formData.append("phoneNumber", phoneNumber);
+
+      if (newQrCode) {
+        formData.append("qrCode", {
+          uri: newQrCode.uri,
+          name: newQrCode.name || "Qr_code.jpg",
+          type: newQrCode.mimeType || "Image/jpeg",
+        });
+      }
+
+      const response = await fetch(`${BASE_URL}/api/owner_profile_update/${encodeURIComponent(email.trim())}/`, {
+        method: 'PUT',
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (response.ok) {
+        // Update local storage so we never see setup again for this email
+        const email = await AsyncStorage.getItem("ownerEmail");
+        if (email) {
+          await AsyncStorage.setItem(`setup_complete_${email}`, "true");
+        }
+
+        // Update local state immediately with what we sent
+        // This ensures the UI doesn't flicker back to old data
+        if (newQrCode) {
+          // If server returned a path, use it, else keep local URI for instant update
+          const serverQr = result.qrCode || result.step1?.qrCode;
+          if (serverQr) {
+            setQrCode(serverQr.startsWith('http') ? serverQr : `${BASE_URL}${serverQr}`);
+          } else {
+            setQrCode(newQrCode.uri);
+          }
+        }
+        
+        // Update UPI ID from server response if available, otherwise keep current
+        const serverUpi = result.upiId || result.step1?.upiId;
+        if (serverUpi) {
+          setUpiId(serverUpi);
+        }
+
+        const serverPhone = result.phoneNumber || result.step1?.phoneNumber;
+        if (serverPhone) {
+          setPhoneNumber(serverPhone);
+        }
+
+        setNewQrCode(null);
+        
+        // EXIT Setup Mode immediately if we were in it
+        setIsSetupMode(false);
+        
+        // Refresh payments to update stats/dashboard
+        await fetchPayments();
+        
+        setShowUpiModal(false);
+        Alert.alert("Success", "Payment details updated successfully!");
+      } else {
+        Alert.alert("Error", result.message || "Failed to update payment details");
+      }
+    } catch (error) {
+      console.error(error);
+      Alert.alert("Error", "Something went wrong");
+    } finally {
+      setSavingBank(false);
     }
   };
 
@@ -286,9 +571,16 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
     setSelectedMonth(`${months[newMonthIndex]} ${newYear}`);
   };
 
-  const handleDownloadReport = () => {
-    Alert.alert('Download Report', 'Payment report will be downloaded as PDF.');
-    setShowDownloadModal(true);
+  const onDateChange = (event, selectedDate) => {
+    setShowDatePicker(Platform.OS === 'ios');
+    if (selectedDate) {
+      const months = ['January', 'February', 'March', 'April', 'May', 'June', 
+                      'July', 'August', 'September', 'October', 'November', 'December'];
+      const month = months[selectedDate.getMonth()];
+      const year = selectedDate.getFullYear();
+      setSelectedMonth(`${month} ${year}`);
+      setSelectedDate(selectedDate);
+    }
   };
 
   const handleManualStatusChange = async (tenantId, newStatus, txn_ref) => {
@@ -365,6 +657,10 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
   const handleVerifyPayment = async (proofId, tenantId, txn_ref, tenantEmail, tenantName) => {
     try {
       console.log("Verifying payment:", txn_ref);
+      
+      // Optimistic UI update: Remove from queue immediately
+      setVerificationQueue(prev => prev.filter(item => item.txn_ref !== txn_ref));
+      
       setLoading(true);
       const response = await axios.post(`${BASE_URL}/api/update-payment/`, {
         txn_ref: txn_ref,
@@ -383,11 +679,13 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
       }
 
       Alert.alert('Success', 'Payment verified and notification sent to tenant.');
-      await fetchPayments(); // Refresh data
+      await fetchPayments(); // Refresh full data
       setShowVerifyModal(false);
     } catch (error) {
       console.error("Error verifying payment:", error.response?.data || error.message);
       Alert.alert('Error', `Failed to verify payment: ${error.response?.data?.error || error.message}`);
+      // Re-fetch to restore queue if error
+      await fetchPayments();
     } finally {
       setLoading(false);
     }
@@ -396,6 +694,10 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
   const handleRejectPayment = async (proofId, txn_ref, tenantEmail, tenantName) => {
     try {
       console.log("Rejecting payment:", txn_ref);
+      
+      // Optimistic UI update: Remove from queue immediately
+      setVerificationQueue(prev => prev.filter(item => item.txn_ref !== txn_ref));
+      
       setLoading(true);
       const response = await axios.post(`${BASE_URL}/api/update-payment/`, {
         txn_ref: txn_ref,
@@ -414,11 +716,13 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
       }
 
       Alert.alert('Rejected', 'Payment proof rejected and tenant notified.');
-      await fetchPayments(); // Refresh data
+      await fetchPayments(); // Refresh full data
       setShowVerifyModal(false);
     } catch (error) {
       console.error("Error rejecting payment:", error.response?.data || error.message);
       Alert.alert('Error', `Failed to reject payment: ${error.response?.data?.error || error.message}`);
+      // Re-fetch to restore queue if error
+      await fetchPayments();
     } finally {
       setLoading(false);
     }
@@ -478,8 +782,155 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={COLORS.primaryBlue} />
-        <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>{t("loading") || "Loading..."}</Text>
+        <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>{t("Loading") || "Loading..."}</Text>
       </View>
+    );
+  }
+
+  // If payment setup is not done, show the setup UI instead of the dashboard
+  if (hasInitialized && isSetupMode && !setupDismissed) {
+    return (
+      <SafeAreaView style={styles.setupGateContainer}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F8FAFC" />
+        <View style={styles.setupGateContent}>
+          <View style={styles.setupGateCard}>
+            <TouchableOpacity 
+              style={styles.setupGateClose} 
+              onPress={() => setSetupDismissed(true)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="close" size={24} color="#64748B" />
+            </TouchableOpacity>
+            
+            <View style={styles.setupGateHeader}>
+              <View style={styles.setupGateIconCircle}>
+                <Animated.View style={[styles.setupGatePulse, { transform: [{ scale: pulseAnim }] }]} />
+                <MaterialCommunityIcons name="wallet-plus" size={40} color="#8B5CF6" />
+              </View>
+              <Text style={styles.setupGateTitle}>{t("Activate payments") || "Activate Payments"}</Text>
+              <Text style={styles.setupGateSubtitle}>
+                {t("Setup payment desc") || "Enable seamless rent collection. Your tenants will see this to pay you directly."}
+              </Text>
+            </View>
+
+            <View style={styles.setupGateBody}>
+              <View style={styles.setupGateInputGroup}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={styles.setupGateLabel}>{t("Upi id") || "UPI ID"}</Text>
+                  {upiError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Invalid UPI ID</Text>}
+                </View>
+                <View style={[
+                    styles.setupGateInput, 
+                    upiId && styles.setupGateInputActive,
+                    !!upiError && { borderColor: COLORS.dangerRed }
+                  ]}>
+                    <MaterialCommunityIcons name="at" size={20} color={upiError ? COLORS.dangerRed : (upiId ? "#8B5CF6" : "#94A3B8")} />
+                  <TextInput
+                    style={styles.setupGateTextInput}
+                    placeholder="91888XXXXX@upi"
+                    placeholderTextColor="#94A3B8"
+                    value={upiId}
+                    onChangeText={handleUpiChange}
+                    autoCapitalize="none"
+                    keyboardType="default"
+                  />
+                  {upiId && !upiError && <Ionicons name="checkmark-circle" size={18} color="#10B981" />}
+                </View>
+              </View>
+
+              <View style={styles.setupGateInputGroup}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={styles.setupGateLabel}>{t("Phone number") || "Phone Number"}</Text>
+                  {phoneError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Invalid Phone</Text>}
+                </View>
+                <View style={[
+                  styles.setupGateInput, 
+                  phoneNumber && styles.setupGateInputActive,
+                  !!phoneError && { borderColor: COLORS.dangerRed }
+                ]}>
+                  <MaterialCommunityIcons name="phone" size={20} color={phoneError ? COLORS.dangerRed : (phoneNumber ? "#8B5CF6" : "#94A3B8")} />
+                  <TextInput
+                    style={styles.setupGateTextInput}
+                    placeholder="Enter 10 digit number"
+                    placeholderTextColor="#94A3B8"
+                    value={phoneNumber}
+                    onChangeText={handlePhoneChange}
+                    keyboardType="numeric"
+                  />
+                  {phoneNumber.length === 10 && !phoneError && <Ionicons name="checkmark-circle" size={18} color="#10B981" />}
+                </View>
+              </View>
+
+              <View style={styles.setupGateQrGroup}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <Text style={styles.setupGateLabel}>{t("Payment qr") || "Payment QR"}</Text>
+                  {qrError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Upload Screenshot</Text>}
+                </View>
+                <TouchableOpacity 
+                  style={[
+                    styles.setupGateQrBox, 
+                    (newQrCode || qrCode) && styles.setupGateQrBoxActive,
+                    !!qrError && { borderColor: COLORS.dangerRed }
+                  ]}
+                  onPress={() => {
+                    pickQrCode();
+                    setQrError("");
+                  }}
+                  activeOpacity={0.8}
+                >
+                  {(newQrCode || qrCode) ? (
+                    <View style={styles.setupGateQrPreview}>
+                      <Image 
+                        source={{ uri: newQrCode ? newQrCode.uri : qrCode }} 
+                        style={styles.setupGateQrImage} 
+                      />
+                      <View style={styles.setupGateQrBadge}>
+                        <Ionicons name="camera" size={12} color="#FFF" />
+                        <Text style={styles.setupGateQrBadgeText}>{t("Change") || "Change"}</Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.setupGateQrPlaceholder}>
+                      <Ionicons name="qr-code-outline" size={32} color={qrError ? COLORS.dangerRed : "#8B5CF6"} />
+                      <Text style={[styles.setupGateQrText, qrError && { color: COLORS.dangerRed }]}>
+                        {qrError ? "Upload Required" : (t("Upload qr") || "Upload QR")}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity 
+                style={[styles.setupGateBtn, (savingBank || !upiId || !!upiError || !phoneNumber || !!phoneError || !(newQrCode || qrCode)) && styles.setupGateBtnDisabled]}
+                onPress={handleSaveBank}
+                disabled={!!(savingBank || !upiId || upiError || !phoneNumber || phoneError || !(newQrCode || qrCode))}
+                activeOpacity={0.9}
+              >
+                <LinearGradient
+                  colors={['#8B5CF6', '#6D28D9']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.setupGateBtnGradient}
+                >
+                  {savingBank ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : (
+                    <>
+                      <Text style={styles.setupGateBtnText}>{t("Complete setup") || "Complete Setup"}</Text>
+                      <Ionicons name="arrow-forward" size={18} color="#FFF" />
+                    </>
+                  )}
+                </LinearGradient>
+              </TouchableOpacity>
+
+              <View style={styles.setupGateFooter}>
+                <Ionicons name="shield-checkmark" size={14} color="#94A3B8" />
+                <Text style={styles.setupGateFooterText}>Secure & Encrypted</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -487,167 +938,185 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
     <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView 
+        showsVerticalScrollIndicator={false} 
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primaryBlue]} />
+        }
+      >
         <Animated.View style={{ opacity: fadeAnim }}>
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerTop}>
               <View style={styles.headerLeft}>
-                <Text style={styles.headerTitle}>{t("owner_dashboard") || "Owner Dashboard"}</Text>
-                <Text style={styles.headerSubtitle}>{t("manage_payments") || "Manage your property payments"}</Text>
+                <Text style={styles.headerTitle}>{t("Owner dashboard") || "Owner Dashboard"}</Text>
+                {upiId ? (
+                  <View style={styles.activeUpiBadge}>
+                    <MaterialCommunityIcons name="check-decagram" size={14} color={COLORS.successGreen} />
+                    <Text style={styles.activeUpiText}>{upiId}</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.headerSubtitle}>{t("Manage payments") || "Manage your property payments"}</Text>
+                )}
+              </View>
+              <View style={styles.headerRightActions}>
+                {ownerNotifs.length > 0 && (
+                  <TouchableOpacity 
+                    style={styles.notifIconBtn} 
+                    onPress={() => setNotifModalVisible(true)}
+                  >
+                    <Ionicons name="notifications" size={24} color={COLORS.primaryBlue} />
+                    <View style={styles.notifBadge}>
+                      <Text style={styles.notifBadgeText}>{ownerNotifs.length}</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity 
+                  style={styles.setupPaymentBtn} 
+                  onPress={() => setShowUpiModal(true)}
+                >
+                  <LinearGradient
+                    colors={['#8B5CF6', '#6D28D9']}
+                    style={styles.setupPaymentGradient}
+                  >
+                    {qrCode ? (
+                      <Image source={{ uri: qrCode }} style={styles.miniQrPreview} />
+                    ) : (
+                      <MaterialCommunityIcons name="qrcode-edit" size={20} color="#FFF" />
+                    )}
+                    <Text style={styles.setupPaymentText}>
+                      {upiId || qrCode ? (t("Edit payment details") || "Edit Payment Details") : (t("Payment setup") || "Payment Setup")}
+                    </Text>
+                  </LinearGradient>
+                </TouchableOpacity>
               </View>
             </View>
 
             <View style={styles.headerActions}>
-              <View style={styles.monthSelector}>
-                <TouchableOpacity onPress={() => handleMonthChange(-1)} style={styles.monthArrow}>
-                  <Ionicons name="chevron-back" size={20} color={COLORS.primaryBlue} />
-                </TouchableOpacity>
+              <TouchableOpacity 
+                style={styles.monthSelector} 
+                onPress={() => setShowDatePicker(true)}
+              >
+                <Ionicons name="calendar" size={20} color={COLORS.primaryBlue} />
                 <Text style={styles.monthText}>{selectedMonth}</Text>
-                <TouchableOpacity onPress={() => handleMonthChange(1)} style={styles.monthArrow}>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.primaryBlue} />
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity style={styles.downloadBtn} onPress={handleDownloadReport}>
-                <Ionicons name="download-outline" size={16} color={COLORS.primaryBlue} />
-                <Text style={styles.downloadBtnText}>{t("download_report") || "Download Report"}</Text>
+                <Ionicons name="chevron-down" size={16} color={COLORS.primaryBlue} />
               </TouchableOpacity>
+              
+              {showDatePicker && (
+                <DateTimePicker
+                  value={selectedDate}
+                  mode="date"
+                  display="default"
+                  onChange={onDateChange}
+                />
+              )}
             </View>
           </View>
 
-          {/* Verification Alert */}
+          {/* Enhanced Verification Alert */}
           {verificationQueue.length > 0 && (
             <TouchableOpacity 
-              style={styles.verificationAlert} 
+              style={styles.premiumVerificationAlert} 
               onPress={() => {
                 setSelectedProof(verificationQueue[0]);
                 setShowVerifyModal(true);
               }}
             >
               <LinearGradient
-                 colors={['#8B5CF6', '#6D28D9']}
+                colors={['#8B5CF6', '#7C3AED']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.verificationGradient}
               >
                 <View style={styles.alertContent}>
-                  <MaterialCommunityIcons name="shield-check-outline" size={20} color="#FFF" />
-                  <Text style={styles.alertText}>
-                    {verificationQueue.length} {t("payment") || "Payment"} {verificationQueue.length > 1 ? t("proofs") || 'proofs' : t("proof") || 'proof'} {t("waiting_approval") || "waiting for approval"}
-                  </Text>
+                  <View style={styles.alertIconCircle}>
+                    <MaterialCommunityIcons name="lightning-bolt" size={20} color="#F59E0B" />
+                  </View>
+                  <View>
+                    <Text style={styles.alertTitle}>
+                      {t("Action required") || "Action Required"}
+                    </Text>
+                    <Text style={styles.alertText}>
+                      {verificationQueue.length} {verificationQueue.length > 1 ? t("New payments uploaded") || 'new payments uploaded' : t("New payment uploaded") || 'new payment uploaded'}
+                    </Text>
+                  </View>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color="#FFF" />
+                <View style={styles.alertActionBtn}>
+                  <Text style={styles.alertActionText}>{t("Verify now") || "Verify Now"}</Text>
+                  <Ionicons name="chevron-forward" size={16} color="#FFF" />
+                </View>
               </LinearGradient>
             </TouchableOpacity>
           )}
 
           {/* Summary Cards */}
           <View style={styles.summaryCards}>
-            <View style={[styles.summaryCard, styles.summaryCardGreen]}>
-              <View style={styles.summaryIcon}>
-                <Ionicons name="wallet" size={24} color={COLORS.successGreen} />
-              </View>
-              <View style={styles.summaryContent}>
-                <Text style={styles.summaryLabel}>{t("total_collected") || "Total Collected"}</Text>
-                <Text style={styles.summaryValue}>₹{stats.collected.toLocaleString()}</Text>
-                <Text style={styles.summarySubtext}>{stats.collectedCount} {t("payments") || "Payments"}</Text>
-              </View>
-            </View>
 
-            <View style={[styles.summaryCard, styles.summaryCardOrange]}>
-              <View style={styles.summaryIcon}>
-                <Ionicons name="time" size={24} color={COLORS.warningOrange} />
-              </View>
-              <View style={styles.summaryContent}>
-                <Text style={styles.summaryLabel}>{t("total_pending") || "Total Pending"}</Text>
-                <Text style={styles.summaryValue}>₹{stats.pending.toLocaleString()}</Text>
-                <Text style={styles.summarySubtext}>{stats.pendingCount} {t("payments") || "Payments"}</Text>
-              </View>
 
-            </View>
-
-            <View style={[styles.summaryCard, styles.summaryCardBlue]}>
+            <TouchableOpacity 
+              style={[styles.summaryCard, styles.summaryCardBlue, filterTab === 'all' && styles.summaryCardActive]}
+              onPress={() => setFilterTab('all')}
+            >
               <View style={styles.summaryIcon}>
                 <Ionicons name="people" size={24} color={COLORS.primaryBlue} />
               </View>
               <View style={styles.summaryContent}>
-                <Text style={styles.summaryLabel}>{t("total_tenants") || "Total Tenants"}</Text>
+                <Text style={styles.summaryLabel}>{t("Total tenants") || "Total Tenants"}</Text>
                 <Text style={styles.summaryValue}>{stats.tenants}</Text>
-                <Text style={styles.summarySubtext}>{t("this_month") || "This Month"}</Text>
+                <Text style={styles.summarySubtext}>{t("This month") || "This Month"}</Text>
               </View>
-            </View>
-          </View>
-
-          {/* Tab Navigation */}
-          <View style={styles.tabContainer}>
-            <TouchableOpacity 
-              style={[styles.tab, filterTab === 'all' && styles.tabActive]}
-              onPress={() => setFilterTab('all')}
-            >
-              <Text style={[styles.tabText, filterTab === 'all' && styles.tabTextActive]}>
-                {t("all") || "All"} ({stats.tenants})
-              </Text>
             </TouchableOpacity>
             <TouchableOpacity 
-              style={[styles.tab, filterTab === 'paid' && styles.tabActive]}
+              style={[styles.summaryCard, styles.summaryCardGreen, filterTab === 'paid' && styles.summaryCardActive]}
               onPress={() => setFilterTab('paid')}
             >
-              <Text style={[styles.tabText, filterTab === 'paid' && styles.tabTextActive]}>
-                {t("paid") || "Paid"} ({stats.collectedCount})
-              </Text>
+              <View style={styles.summaryIcon}>
+                <Ionicons name="wallet" size={24} color={COLORS.successGreen} />
+              </View>
+              <View style={styles.summaryContent}>
+                <Text style={styles.summaryLabel}>{t("Total collected") || "Total Collected"}</Text>
+                <Text style={styles.summaryValue}>₹{stats.collected.toLocaleString()}</Text>
+                <Text style={styles.summarySubtext}>{stats.collectedCount} {t("Payments") || "Payments"}</Text>
+              </View>
             </TouchableOpacity>
+
             <TouchableOpacity 
-              style={[styles.tab, filterTab === 'due' && styles.tabActive]}
+              style={[styles.summaryCard, styles.summaryCardOrange, filterTab === 'due' && styles.summaryCardActive]}
               onPress={() => setFilterTab('due')}
             >
-              <Text style={[styles.tabText, filterTab === 'due' && styles.tabTextActive]}>
-                {t("due") || "Due"} ({stats.pendingCount})
-              </Text>
+              <View style={styles.summaryIcon}>
+                <Ionicons name="time" size={24} color={COLORS.warningOrange} />
+              </View>
+              <View style={styles.summaryContent}>
+                <Text style={styles.summaryLabel}>{t("Total pending") || "Total Pending"}</Text>
+                <Text style={styles.summaryValue}>₹{stats.pending.toLocaleString()}</Text>
+                <Text style={styles.summarySubtext}>{stats.pendingCount} {t("Payments") || "Payments"}</Text>
+              </View>
             </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.tab, filterTab === 'cash' && styles.tabActive]}
-              onPress={() => setFilterTab('cash')}
-            >
-              <Text style={[styles.tabText, filterTab === 'cash' && styles.tabTextActive]}>
-                {t("cash") || "Cash"} ({stats.cashCount})
-              </Text>
-            </TouchableOpacity>
+
+            
           </View>
 
           {/* Tenant List Header */}
-          {filterTab !== 'cash' && (
-            <View style={styles.listHeader}>
-              <Text style={styles.listTitle}>{t("tenant_payment_status") || "Tenant Payment Status"}</Text>
-              <View style={styles.listActions}>
-                <Text style={styles.sortText}>{t("newest_first") || "Newest First"}</Text>
-                <Ionicons name="chevron-down" size={14} color={COLORS.textSecondary} />
-                <TouchableOpacity style={styles.filterBtn} onPress={() => setShowFilterModal(true)}>
-                  <Ionicons name="options-outline" size={18} color={COLORS.textSecondary} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
+          <View style={styles.listHeader}>
+            <Text style={styles.listTitle}>
+              {filterTab === 'all' ? (t("All tenants") || "All Tenants") : 
+               filterTab === 'paid' ? (t("Paid payments") || "Paid Payments") : 
+               (t("Due payments") || "Due Payments")}
+            </Text>
+            
+          </View>
 
-          {/* Cash Payment Screen */}
-          {filterTab === 'cash' ? (
-            <View style={styles.cashPaymentScreen}>
-              <View style={styles.cashHeader}>
-                <LinearGradient
-                  colors={['#8B5CF6', '#6D28D9']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.cashHeaderBg}
-                >
-                  <MaterialCommunityIcons name="cash" size={32} color="#FFF" />
-                </LinearGradient>
-                <View style={styles.cashHeaderText}>
-                  <Text style={styles.cashTitle}>{t("cash_payments") || "Cash Payments"}</Text>
-                  <Text style={styles.cashSubtitle}>{t("track_manage_cash") || "Track and manage cash payments"}</Text>
-                </View>
-              </View>
-
-              <View style={styles.cashTenantList}>
-                {tenantData.filter(t => t.status !== 'paid').map((tenant, index) => (
+          {/* Tenant List */}
+          <View style={styles.tenantList}>
+            {filteredTenants.map((tenant, index) => {
+              if (!tenant) return null;
+              const statusStyle = getStatusStyle(tenant.status);
+              
+              // Use Cash UI style for 'due' status
+              if (tenant.status === 'due') {
+                return (
                   <View key={`${tenant.id}-${tenant.txn_ref || index}`} style={styles.cashTenantCard}>
                     <View style={styles.cashTenantLeft}>
                       <View style={styles.tenantAvatar}>
@@ -660,97 +1129,83 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                       </View>
                     </View>
                     <View style={styles.cashTenantRight}>
-                      {tenant.paymentMethod === 'Cash' && tenant.status === 'paid' ? (
-                        <View style={styles.cashPaidBadge}>
-                          <MaterialCommunityIcons name="cash" size={16} color={COLORS.successGreen} />
-                          <Text style={styles.cashPaidText}>{t("paid_by_cash") || "Paid by Cash"}</Text>
-                        </View>
-                      ) : (
-                        <View style={styles.cashActionColumn}>
-                          <TouchableOpacity 
-                            style={styles.markCashBtn}
-                            onPress={() => handleMarkAsCashPaid(tenant)}
-                          >
-                            <Text style={styles.markCashBtnText}>{t("mark_cash_paid") || "Mark as Cash Paid"}</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity 
-                            style={styles.fullPaidBtnSmall}
-                            onPress={() => handleFullCashPaid(tenant)}
-                          >
-                            <Text style={styles.fullPaidBtnTextSmall}>{t("full_paid") || "Full Paid"}</Text>
-                          </TouchableOpacity>
-                        </View>
-                      )}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-          ) : (
-            /* Regular Tenant List */
-            <View style={styles.tenantList}>
-              {filteredTenants.map((tenant, index) => {
-                if (!tenant) return null;
-                const statusStyle = getStatusStyle(tenant.status);
-                return (
-                  <View key={`${tenant.id}-${tenant.txn_ref || index}`} style={styles.tenantCard}>
-                    <View style={styles.tenantLeft}>
-                      <View style={styles.tenantAvatar}>
-                        <Text style={styles.tenantInitial}>{(tenant.name || 'U').charAt(0)}</Text>
+                      <View style={styles.cashActionColumn}>
+                        <TouchableOpacity 
+                          style={styles.markCashBtn}
+                          onPress={() => handleMarkAsCashPaid(tenant)}
+                        >
+                          <Text style={styles.markCashBtnText}>{t("Mark cash paid") || "Mark as Cash Paid"}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity 
+                          style={styles.fullPaidBtnSmall}
+                          onPress={() => handleFullCashPaid(tenant)}
+                        >
+                          <Text style={styles.fullPaidBtnTextSmall}>{t("Full paid") || "Full Paid"}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity 
+                          style={styles.requestBtn}
+                          onPress={() => {
+                            setSelectedTenant(tenant);
+                            setShowMessageModal(true);
+                          }}
+                        >
+                          <Text style={styles.requestBtnText}>{t("Message") || "Message"}</Text>
+                        </TouchableOpacity>
                       </View>
-                      <View style={styles.tenantDetails}>
-                        <Text style={styles.tenantName}>{tenant.name}</Text>
-                        <Text style={styles.tenantRoom}>{tenant.room}</Text>
-                        <Text style={styles.tenantRent}>{t("rent_for") || "Rent for"} {new Date().toLocaleString('default', { month: 'long' })} {new Date().getFullYear()}</Text>
-                        <View style={styles.tenantDueInfo}>
-                          <Ionicons name="calendar-outline" size={12} color={COLORS.textLight} />
-                          <Text style={styles.tenantDueText}>{t("due") || "Due"} {tenant.dueDate}, {tenant.dueTime}</Text>
-                        </View>
-                      </View>
-                    </View>
-                    <View style={styles.tenantRight}>
-                      <Text style={styles.tenantAmount}>₹{(tenant.amount || 0).toLocaleString()}</Text>
-                      {tenant.paymentMethod && (
-                        <View style={[styles.paymentMethodBadge, tenant.paymentMethod === 'UPI' ? styles.paymentMethodUPI : styles.paymentMethodCash]}>
-                          {tenant.paymentMethod === 'UPI' ? (
-                            <Ionicons name="card" size={12} color={COLORS.successGreen} />
-                          ) : (
-                            <MaterialCommunityIcons name="cash" size={12} color={COLORS.warningOrange} />
-                          )}
-                          <Text style={[styles.paymentMethodBadgeText, tenant.paymentMethod === 'UPI' ? styles.paymentMethodTextUPI : styles.paymentMethodTextCash]}>
-                            {t(tenant.paymentMethod?.toLowerCase()) || tenant.paymentMethod}
-                          </Text>
-                        </View>
-                      )}
-                      <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
-                        <Ionicons name={statusStyle.icon} size={14} color={statusStyle.color} />
-                        <Text style={[styles.statusText, { color: statusStyle.color }]}>{t(statusStyle.label?.toLowerCase()) || statusStyle.label}</Text>
-                      </View>
-                      {tenant.status === 'due' && (
-                        <View style={styles.tenantActionButtons}>
-                          <TouchableOpacity 
-                            style={styles.paidBtnSmall}
-                            onPress={() => handleManualStatusChange(tenant.id, 'paid', tenant.txn_ref)}
-                          >
-                            <Text style={styles.paidBtnTextSmall}>{t("mark_paid") || "Mark Paid"}</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity 
-                            style={styles.requestBtn}
-                            onPress={() => {
-                              setSelectedTenant(tenant);
-                              setShowMessageModal(true);
-                            }}
-                          >
-                            <Text style={styles.requestBtnText}>{t("message") || "Message"}</Text>
-                          </TouchableOpacity>
-                        </View>
-                      )}
                     </View>
                   </View>
                 );
-              })}
-            </View>
-          )}
+              }
+
+              // Default UI for 'paid' or other statuses
+              return (
+                <View key={`${tenant.id}-${tenant.txn_ref || index}`} style={styles.tenantCard}>
+                  <View style={styles.tenantLeft}>
+                    <View style={styles.tenantAvatar}>
+                      <Text style={styles.tenantInitial}>{(tenant.name || 'U').charAt(0)}</Text>
+                    </View>
+                    <View style={styles.tenantDetails}>
+                      <Text style={styles.tenantName}>{tenant.name}</Text>
+                      <Text style={styles.tenantRoom}>{tenant.room}</Text>
+                      <Text style={styles.tenantRent}>{t("Rent for") || "Rent for"} {selectedMonth}</Text>
+                      <View style={styles.tenantDueInfo}>
+                        <Ionicons name="calendar-outline" size={12} color={COLORS.textLight} />
+                        <Text style={styles.tenantDueText}>{t("Paid on") || "Paid on"} {tenant.paidDate || tenant.dueDate}</Text>
+                      </View>
+                    </View>
+                  </View>
+                  <View style={styles.tenantRight}>
+                    <Text style={styles.tenantAmount}>₹{(tenant.amount || 0).toLocaleString()}</Text>
+                    {tenant.paymentMethod && (
+                      <View style={[styles.paymentMethodBadge, tenant.paymentMethod === 'UPI' ? styles.paymentMethodUPI : styles.paymentMethodCash]}>
+                        {tenant.paymentMethod === 'UPI' ? (
+                          <Ionicons name="card" size={12} color={COLORS.successGreen} />
+                        ) : (
+                          <MaterialCommunityIcons name="cash" size={12} color={COLORS.warningOrange} />
+                        )}
+                        <Text style={[styles.paymentMethodBadgeText, tenant.paymentMethod === 'UPI' ? styles.paymentMethodTextUPI : styles.paymentMethodTextCash]}>
+                          {t(tenant.paymentMethod?.toLowerCase()) || tenant.paymentMethod}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
+                      <Ionicons name={statusStyle.icon} size={14} color={statusStyle.color} />
+                      <Text style={[styles.statusText, { color: statusStyle.color }]}>{t(statusStyle.label?.toLowerCase()) || statusStyle.label}</Text>
+                    </View>
+                    {tenant.payment_screenshot && (
+                      <TouchableOpacity 
+                        style={styles.viewScreenshotBtn}
+                        onPress={() => setSelectedScreenshot(tenant.payment_screenshot)}
+                      >
+                        <Ionicons name="image-outline" size={14} color={COLORS.primaryBlue} />
+                        <Text style={styles.viewScreenshotText}>{t("View proof") || "View Proof"}</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
 
           {/* Reminder Section */}
           <View style={styles.reminderSection}>
@@ -764,15 +1219,15 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                 <Ionicons name="notifications" size={32} color="#FFF" />
               </LinearGradient>
               <View style={styles.reminderText}>
-                <Text style={styles.reminderTitle}>{t("stay_on_top_payments") || "Stay on top of your payments"}</Text>
-                <Text style={styles.reminderSubtitle}>{t("send_reminders_pending") || "Send reminders to tenants with pending payments."}</Text>
+                <Text style={styles.reminderTitle}>{t("Stay on top of payments") || "Stay on top of your payments"}</Text>
+                <Text style={styles.reminderSubtitle}>{t("Send reminders pending") || "Send reminders to tenants with pending payments."}</Text>
               </View>
             </View>
             <TouchableOpacity 
               style={styles.reminderBtn}
               onPress={() => setShowPendingModal(true)}
             >
-              <Text style={styles.reminderBtnText}>{t("send_reminder_all") || "Send Reminder to All"}</Text>
+              <Text style={styles.reminderBtnText}>{t("Send reminder all") || "Send Reminder to All"}</Text>
             </TouchableOpacity>
           </View>
 
@@ -792,8 +1247,8 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>{t("send_reminders") || "Send Reminders"}</Text>
-                <Text style={styles.modalSubtitle}>{dueTenants.length} {t("tenants_with_due") || "tenants with due payments"}</Text>
+                <Text style={styles.modalTitle}>{t("Send reminders") || "Send Reminders"}</Text>
+                <Text style={styles.modalSubtitle}>{dueTenants.length} {t("Tenants with due") || "Tenants with due payments"}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowPendingModal(false)}>
                 <Ionicons name="close-circle" size={32} color={COLORS.textSecondary} />
@@ -814,7 +1269,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                         <Text style={styles.pendingRoom}>{tenant.room}</Text>
                         <View style={styles.pendingMeta}>
                           <Ionicons name="calendar" size={12} color={COLORS.textLight} />
-                          <Text style={styles.pendingDue}>{t("due") || "Due"}: {tenant.dueDate}, {tenant.dueTime}</Text>
+                          <Text style={styles.pendingDue}>{t("Due") || "Due"}: {tenant.dueDate}, {tenant.dueTime}</Text>
                         </View>
                       </View>
                     </View>
@@ -825,7 +1280,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                         onPress={() => handleSendReminder(tenant.name, tenant.tenant_email)}
                       >
                         <Ionicons name="send-outline" size={14} color={COLORS.primaryBlue} />
-                        <Text style={styles.sendRemindText}>{t("send") || "Send"}</Text>
+                        <Text style={styles.sendRemindText}>{t("Send") || "Send"}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -837,52 +1292,8 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
               style={styles.sendAllRemindBtn}
               onPress={handleSendReminderToAll}
             >
-              <Text style={styles.sendAllRemindText}>{t("send_reminder_all") || "Send Reminder to All"}</Text>
+              <Text style={styles.sendAllRemindText}>{t("Send reminder all") || "Send Reminder to All"}</Text>
             </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-
-      {/* Download Report Modal */}
-      <Modal visible={showDownloadModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity 
-            style={styles.modalBackdrop}
-            activeOpacity={1}
-            onPress={() => setShowDownloadModal(false)}
-          />
-          <View style={styles.centerModalContent}>
-            <View style={styles.centerModalBody}>
-              <LinearGradient
-                 colors={['#8B5CF6', '#6D28D9']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.downloadIconBg}
-              >
-                <Ionicons name="document-text" size={48} color="#FFF" />
-              </LinearGradient>
-              <Text style={styles.centerModalTitle}>{t("download_report") || "Download Report"}</Text>
-              <Text style={styles.centerModalSubtitle}>{t("report_ready") || "Payment report for {month} is ready to download.".replace("{month}", selectedMonth)}</Text>
-              
-              <TouchableOpacity 
-                style={styles.downloadActionBtn}
-                onPress={() => {
-                  Alert.alert(t("success") || 'Success', t("report_downloaded") || 'Report downloaded successfully!');
-                  setShowDownloadModal(false);
-                }}
-              >
-                <Ionicons name="download" size={20} color="#FFF" />
-                <Text style={styles.downloadActionText}>{t("download_pdf") || "Download PDF"}</Text>
-              </TouchableOpacity>
-              
-              <TouchableOpacity 
-                style={styles.cancelBtn}
-                onPress={() => setShowDownloadModal(false)}
-              >
-                <Text style={styles.cancelText}>{t("cancel") || "Cancel"}</Text>
-              </TouchableOpacity>
-            </View>
           </View>
         </View>
       </Modal>
@@ -899,7 +1310,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>{t("send_message") || "Send Message"}</Text>
+                <Text style={styles.modalTitle}>{t("Send message") || "Send Message"}</Text>
                 <Text style={styles.modalSubtitle}>
                   {selectedTenant?.name} - {selectedTenant?.room}
                 </Text>
@@ -911,31 +1322,31 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
 
             <View style={styles.messageModalBody}>
               <View style={styles.quickMessageContainer}>
-                <Text style={styles.quickMessageTitle}>{t("quick_messages") || "Quick Messages"}</Text>
+                <Text style={styles.quickMessageTitle}>{t("Quick messages") || "Quick Messages"}</Text>
                 <TouchableOpacity 
                   style={styles.quickMessageBtn}
-                  onPress={() => setCustomMessage(t("payment_reminder_msg") || 'Please pay your rent by the due date.')}
+                  onPress={() => setCustomMessage(t("Payment reminder msg") || 'Please pay your rent by the due date.')}
                 >
-                  <Text style={styles.quickMessageText}>{t("payment_reminder") || "Payment Reminder"}</Text>
+                  <Text style={styles.quickMessageText}>{t("Payment reminder") || "Payment Reminder"}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
                   style={styles.quickMessageBtn}
-                  onPress={() => setCustomMessage(t("overdue_notice_msg") || 'Your rent is overdue. Please pay immediately.')}
+                  onPress={() => setCustomMessage(t("Overdue notice msg") || 'Your rent is overdue. Please pay immediately.')}
                 >
-                  <Text style={styles.quickMessageText}>{t("overdue_notice") || "Overdue Notice"}</Text>
+                  <Text style={styles.quickMessageText}>{t("Overdue notice") || "Overdue Notice"}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
                   style={styles.quickMessageBtn}
-                  onPress={() => setCustomMessage(t("payment_received_msg") || 'Thank you for your payment!')}
+                  onPress={() => setCustomMessage(t("Payment received msg") || 'Thank you for your payment!')}
                 >
-                  <Text style={styles.quickMessageText}>{t("payment_received") || "Payment Received"}</Text>
+                  <Text style={styles.quickMessageText}>{t("Payment received") || "Payment Received"}</Text>
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.customMessageTitle}>{t("custom_message") || "Custom Message"}</Text>
+              <Text style={styles.customMessageTitle}>{t("Custom message") || "Custom Message"}</Text>
               <TextInput
                 style={styles.customMessageInput}
-                placeholder={t("type_message_here") || "Type your message here..."}
+                placeholder={t("Type message here") || "Type your message here..."}
                 placeholderTextColor={COLORS.textLight}
                 value={customMessage}
                 onChangeText={setCustomMessage}
@@ -948,7 +1359,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                 onPress={handleSendMessage}
               >
                 <Ionicons name="send" size={20} color="#FFF" />
-                <Text style={styles.sendMessageText}>{t("send_message") || "Send Message"}</Text>
+                <Text style={styles.sendMessageText}>{t("Send message") || "Send Message"}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -963,7 +1374,7 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
         <View style={styles.modalOverlay}>
           <View style={styles.verificationModalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{t("verify_payment") || "Verify Payment"}</Text>
+              <Text style={styles.modalTitle}>{t("Verify payment") || "Verify Payment"}</Text>
               <TouchableOpacity onPress={() => setShowVerifyModal(false)}>
                 <Ionicons name="close" size={24} color={COLORS.textPrimary} />
               </TouchableOpacity>
@@ -991,17 +1402,26 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                         <Text style={styles.proofAmount}>₹{proof.amount.toLocaleString()}</Text>
                       </View>
 
-                      <Text style={[styles.proofLabel, { marginTop: 12 }]}>{t("payment_screenshot") || "Payment Screenshot"}</Text>
+                      <Text style={[styles.proofLabel, { marginTop: 12 }]}>{t("Payment screenshot") || "Payment Screenshot"}</Text>
                       <TouchableOpacity 
                         style={styles.screenshotPlaceholder}
                         onPress={() => setSelectedScreenshot(proof.proofImage)}
                       >
                         {proof.proofImage ? (
-                          <Image source={{ uri: proof.proofImage }} style={styles.screenshotImage} />
+                          <View style={{ width: '100%', height: '100%' }}>
+                            <Image 
+                              source={{ uri: proof.proofImage }} 
+                              style={styles.screenshotImage} 
+                            />
+                            <View style={styles.zoomBadge}>
+                              <Ionicons name="expand" size={16} color="#FFF" />
+                              <Text style={styles.zoomText}>{t("Tap to zoom") || "Tap to Zoom"}</Text>
+                            </View>
+                          </View>
                         ) : (
                           <>
                             <MaterialCommunityIcons name="file-image-outline" size={48} color={COLORS.textLight} />
-                            <Text style={{color: COLORS.textLight, marginTop: 8}}>{t("screenshot_preview") || "Screenshot Preview"}</Text>
+                            <Text style={{color: COLORS.textLight, marginTop: 8}}>{t("Screenshot preview") || "Screenshot Preview"}</Text>
                           </>
                         )}
                       </TouchableOpacity>
@@ -1023,21 +1443,21 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                             }}
                           >
                             <Ionicons name="percent" size={18} color="#FFF" />
-                            <Text style={styles.partialBtnText}>{t("remaining") || "Remaining"}</Text>
+                            <Text style={styles.partialBtnText}>{t("Remaining") || "Remaining"}</Text>
                           </TouchableOpacity>
                           <TouchableOpacity 
                              style={styles.rejectSmallBtn}
                              onPress={() => handleRejectPayment(proof.id, proof.txn_ref, proof.tenant_email, proof.name)}
                            >
                              <Ionicons name="close" size={10} color="#FFF" />
-                             <Text style={styles.rejectSmallText}>{t("reject") || "Reject"}</Text>
+                             <Text style={styles.rejectSmallText}>{t("Reject") || "Reject"}</Text>
                            </TouchableOpacity>
                            <TouchableOpacity 
                              style={styles.verifySmallBtn}
                              onPress={() => handleVerifyPayment(proof.id, proof.tenantId, proof.txn_ref, proof.tenant_email, proof.name)}
                            >
                             <Ionicons name="checkmark" size={18} color="#FFF" />
-                            <Text style={styles.verifySmallText}>{t("verify") || "Verify"}</Text>
+                            <Text style={styles.verifySmallText}>{t("Verify") || "Verify"}</Text>
                           </TouchableOpacity>
                         </View>
                       </View>
@@ -1046,8 +1466,8 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
                 ) : (
                   <View style={styles.noProofsContainer}>
                     <MaterialCommunityIcons name="check-circle-outline" size={64} color={COLORS.successGreen} />
-                    <Text style={styles.noProofsText}>{t("no_payment_proofs") || "No Payment Proofs"}</Text>
-                    <Text style={styles.noProofsSubtext}>{t("all_payments_verified") || "All payments verified for this date"}</Text>
+                    <Text style={styles.noProofsText}>{t("No payment proofs") || "No Payment Proofs"}</Text>
+                    <Text style={styles.noProofsSubtext}>{t("All payments verified") || "All payments verified for this date"}</Text>
                   </View>
                 )}
               </View>
@@ -1298,34 +1718,809 @@ const [selectedScreenshot, setSelectedScreenshot] = useState(null);
         </View>
       </Modal>
 
-      {/* Bottom Navigation */}
-      {/* <View style={styles.bottomNav}>
-        <TouchableOpacity style={styles.navItem}>
-          <Ionicons name="home-outline" size={24} color={COLORS.textLight} />
-          <Text style={styles.navText}>Overview</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.navItem, styles.navItemActive]}>
-          <Ionicons name="wallet" size={24} color={COLORS.primaryBlue} />
-          <Text style={[styles.navText, styles.navTextActive]}>Payments</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem}>
-          <Ionicons name="people-outline" size={24} color={COLORS.textLight} />
-          <Text style={styles.navText}>Tenants</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem}>
-          <Ionicons name="bar-chart-outline" size={24} color={COLORS.textLight} />
-          <Text style={styles.navText}>Reports</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem}>
-          <Ionicons name="settings-outline" size={24} color={COLORS.textLight} />
-          <Text style={styles.navText}>Settings</Text>
-        </TouchableOpacity>
-      </View> */}
+      {/* UPI QR Setup Modal (Edit Mode) */}
+      <Modal visible={showUpiModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity 
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => setShowUpiModal(false)}
+          />
+          <View style={styles.modalContentPremium}>
+            <View style={styles.modalHeaderPremium}>
+              <View>
+                <Text style={styles.modalTitlePremium}>{t("Payment settings") || "Payment Settings"}</Text>
+                <Text style={styles.modalSubtitlePremium}>{t("Manage receiving details") || "Manage how you receive rent"}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowUpiModal(false)} activeOpacity={0.7}>
+                <View style={styles.closeBtnCirclePremium}>
+                  <Ionicons name="close" size={24} color="#64748B" />
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.upiModalBodyPremium}>
+              {loadingBank ? (
+                <View style={{ paddingVertical: 100, alignItems: 'center' }}>
+                  <ActivityIndicator size="large" color={COLORS.primaryBlue} />
+                  <Text style={{ marginTop: 12, color: COLORS.textSecondary }}>{t("Loading details") || "Loading details..."}</Text>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.inputGroupPremium}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={styles.inputLabelPremium}>{t("Upi id label") || "Your Personal UPI ID"}</Text>
+                      {upiError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Invalid UPI ID</Text>}
+                    </View>
+                    <View style={[
+                      styles.inputContainerPremium, 
+                      upiId && styles.inputContainerActive,
+                      !!upiError && { borderColor: COLORS.dangerRed }
+                    ]}>
+                      <MaterialCommunityIcons 
+                        name="shield-check-outline" 
+                        size={22} 
+                        color={upiError ? COLORS.dangerRed : (upiId ? "#8B5CF6" : "#94A3B8")} 
+                        style={styles.inputIconLeft} 
+                      />
+                      <TextInput
+                          style={styles.textInputPremium}
+                          placeholder="91888XXXXX@upi"
+                          placeholderTextColor="#94A3B8"
+                          value={upiId}
+                          onChangeText={handleUpiChange}
+                          autoCapitalize="none"
+                          keyboardType="default"
+                        />
+                        {upiId && !upiError && <Ionicons name="checkmark-circle" size={20} color="#10B981" />}
+                      </View>
+                    </View>
+
+                    <View style={styles.inputGroupPremium}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={styles.inputLabelPremium}>{t("Phone number") || "Phone Number"}</Text>
+                        {phoneError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Invalid Phone</Text>}
+                      </View>
+                      <View style={[
+                        styles.inputContainerPremium, 
+                        phoneNumber && styles.inputContainerActive,
+                        !!phoneError && { borderColor: COLORS.dangerRed }
+                      ]}>
+                        <MaterialCommunityIcons 
+                          name="phone-outline" 
+                          size={22} 
+                          color={phoneError ? COLORS.dangerRed : (phoneNumber ? "#8B5CF6" : "#94A3B8")} 
+                          style={styles.inputIconLeft} 
+                        />
+                        <TextInput
+                          style={styles.textInputPremium}
+                          placeholder="Enter 10 digit number"
+                          placeholderTextColor="#94A3B8"
+                          value={phoneNumber}
+                          onChangeText={handlePhoneChange}
+                          keyboardType="numeric"
+                        />
+                        {phoneNumber.length === 10 && !phoneError && <Ionicons name="checkmark-circle" size={20} color="#10B981" />}
+                      </View>
+                    </View>
+                  
+                  <View style={styles.qrGroupPremium}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <Text style={styles.inputLabelPremium}>{t("Payment qr scanner") || "Payment QR Scanner"}</Text>
+                      {qrError && <Text style={{ fontSize: 11, color: COLORS.dangerRed, fontWeight: '700' }}>Upload Screenshot</Text>}
+                    </View>
+                    <TouchableOpacity 
+                      style={[
+                        styles.premiumQrBox, 
+                        (newQrCode || qrCode) && styles.premiumQrBoxActive,
+                        !!qrError && { borderColor: COLORS.dangerRed }
+                      ]}
+                      onPress={() => {
+                        pickQrCode();
+                        setQrError("");
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      {(newQrCode || qrCode) ? (
+                        <View style={styles.premiumQrPreview}>
+                          <Image 
+                            source={{ uri: newQrCode ? newQrCode.uri : qrCode }} 
+                            style={styles.qrImageLarge} 
+                          />
+                          <View style={styles.qrOverlayPremium}>
+                            <LinearGradient
+                              colors={['rgba(139, 92, 246, 0.9)', 'rgba(109, 40, 217, 0.9)']}
+                              style={styles.qrChangeBadge}
+                            >
+                              <Ionicons name="camera-reverse" size={20} color="#FFF" />
+                              <Text style={styles.qrChangeText}>{t("Change") || "Change"}</Text>
+                            </LinearGradient>
+                          </View>
+                        </View>
+                      ) : (
+                        <View style={styles.qrPlaceholderPremium}>
+                          <View style={styles.qrIconWrapperPremium}>
+                            <Ionicons name="scan-outline" size={40} color={qrError ? COLORS.dangerRed : "#8B5CF6"} />
+                          </View>
+                          <Text style={[styles.qrTitlePremium, qrError && { color: COLORS.dangerRed }]}>
+                            {qrError ? "Upload Required" : (t("Upload scanner qr") || "Upload Scanner QR")}
+                          </Text>
+                          <Text style={styles.qrSubtitlePremium}>{t("Qr sub") || "Screenshot of your QR"}</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity 
+                    style={[styles.premiumSubmitBtn, (savingBank || !upiId || !!upiError || !phoneNumber || !!phoneError) && { opacity: 0.8 }]}
+                    onPress={handleSaveBank}
+                    disabled={!!(savingBank || !upiId || upiError || !phoneNumber || phoneError)}
+                    activeOpacity={0.8}
+                  >
+                    <LinearGradient
+                      colors={['#8B5CF6', '#6D28D9']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.premiumSubmitGradient}
+                    >
+                      {savingBank ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                      ) : (
+                        <>
+                          <Ionicons name="cloud-upload-outline" size={20} color="#FFF" />
+                          <Text style={styles.premiumSubmitText}>{t("Save changes") || "Save Changes"}</Text>
+                        </>
+                      )}
+                    </LinearGradient>
+                  </TouchableOpacity>
+                </>
+              )}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Owner Notifications/Messages Modal */}
+      <Modal visible={notifModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity 
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => setNotifModalVisible(false)}
+          />
+          <View style={styles.notifModalContent}>
+            <View style={styles.modalHandle} />
+            <View style={styles.notifModalHeader}>
+              <View>
+                <Text style={styles.notifModalTitle}>{t("Tenant messages") || "Tenant Messages"}</Text>
+                <Text style={styles.notifModalSubtitle}>{t("Recent reports") || "Recent payment reports and notes"}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setNotifModalVisible(false)}>
+                <Ionicons name="close-circle" size={32} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.notifList}>
+              {ownerNotifs.length > 0 ? (
+                ownerNotifs.map((notif, index) => (
+                  <View key={notif.id || index} style={styles.notifCard}>
+                    <View style={styles.notifCardTop}>
+                      <View style={styles.notifTenantInfo}>
+                        <View style={styles.notifAvatar}>
+                          <Text style={styles.notifAvatarText}>{notif.tenantName?.charAt(0)}</Text>
+                        </View>
+                        <View>
+                          <Text style={styles.notifTenantName}>{notif.tenantName}</Text>
+                          <Text style={styles.notifTypeBadge}>{notif.type}</Text>
+                        </View>
+                      </View>
+                      <View style={styles.notifAmountBox}>
+                        <Text style={styles.notifAmount}>₹{notif.amount}</Text>
+                      </View>
+                    </View>
+                    
+                    <View style={styles.notifMessageContainer}>
+                      <Ionicons name="chatbubble-ellipses-outline" size={16} color="#6366F1" />
+                      <Text style={styles.notifMessage}>{notif.message}</Text>
+                    </View>
+                    
+                    <View style={styles.notifCardFooter}>
+                      <Text style={styles.notifDate}>{notif.date}</Text>
+                      <TouchableOpacity 
+                        style={styles.notifActionBtn}
+                        onPress={() => {
+                          setNotifModalVisible(false);
+                          setFilterTab(notif.type === 'Digital Proof' ? 'all' : 'due');
+                        }}
+                      >
+                        <Text style={styles.notifActionText}>{t("View details") || "View Details"}</Text>
+                        <Ionicons name="chevron-forward" size={14} color="#6366F1" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.emptyNotifs}>
+                  <Ionicons name="mail-open-outline" size={48} color="#CBD5E1" />
+                  <Text style={styles.emptyNotifText}>{t("No new messages") || "No new messages from tenants"}</Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  notifIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  notifBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: COLORS.dangerRed,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    borderColor: '#FFF',
+  },
+  notifBadgeText: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+  notifModalContent: {
+    width: '90%',
+    maxHeight: '80%',
+    backgroundColor: '#FFF',
+    borderRadius: 30,
+    padding: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  notifModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  notifModalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#1E293B',
+  },
+  notifModalSubtitle: {
+    fontSize: 13,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  notifList: {
+    marginTop: 10,
+  },
+  notifCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  notifCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  notifTenantInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  notifAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#6366F1',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  notifAvatarText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  notifTenantName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  notifTypeBadge: {
+    fontSize: 11,
+    color: '#6366F1',
+    fontWeight: '600',
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginTop: 2,
+    alignSelf: 'flex-start',
+  },
+  notifAmountBox: {
+    backgroundColor: '#F0FDF4',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  notifAmount: {
+    color: '#16A34A',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  notifMessageContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    gap: 8,
+    marginBottom: 12,
+  },
+  notifMessage: {
+    flex: 1,
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 20,
+  },
+  notifCardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  notifDate: {
+    fontSize: 12,
+    color: '#94A3B8',
+    fontWeight: '500',
+  },
+  notifActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  notifActionText: {
+    fontSize: 13,
+    color: '#6366F1',
+    fontWeight: '700',
+  },
+  emptyNotifs: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    gap: 12,
+  },
+  emptyNotifText: {
+    fontSize: 15,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
+  setupContainer: {
+    flexGrow: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  setupHeaderPremium: {
+    paddingTop: 60,
+    paddingBottom: 100,
+    paddingHorizontal: 30,
+    borderBottomLeftRadius: 50,
+    borderBottomRightRadius: 50,
+    position: 'relative',
+  },
+  setupSkipBtn: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  setupHeaderContent: {
+    alignItems: 'center',
+  },
+  premiumIconContainer: {
+    marginBottom: 24,
+  },
+  pulseContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pulseCircle: {
+    position: 'absolute',
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  iconCircle: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.4)',
+  },
+  setupMainTitle: {
+    fontSize: 30,
+    fontWeight: '900',
+    color: '#FFF',
+    marginBottom: 10,
+    textAlign: 'center',
+    letterSpacing: -0.8,
+  },
+  setupMainSubtitle: {
+    fontSize: 15,
+    color: 'rgba(255, 255, 255, 0.8)',
+    textAlign: 'center',
+    lineHeight: 22,
+    paddingHorizontal: 15,
+    fontWeight: '500',
+  },
+  setupBodyCard: {
+    backgroundColor: '#FFF',
+    marginHorizontal: 20,
+    marginTop: -50,
+    borderRadius: 35,
+    padding: 28,
+    shadowColor: '#6366F1',
+    shadowOffset: { width: 0, height: 25 },
+    shadowOpacity: 0.2,
+    shadowRadius: 40,
+    elevation: 20,
+    marginBottom: 40,
+  },
+  modernStepContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 35,
+    paddingHorizontal: 10,
+  },
+  modernStepItem: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  modernStepCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#E2E8F0',
+  },
+  modernStepActive: {
+    backgroundColor: '#8B5CF6',
+    borderColor: '#DDD6FE',
+  },
+  modernStepText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  modernStepTextInactive: {
+    color: '#94A3B8',
+  },
+  modernStepLine: {
+    flex: 1,
+    height: 3,
+    backgroundColor: '#F1F5F9',
+    marginHorizontal: 15,
+    marginTop: -20,
+    borderRadius: 2,
+  },
+  modernStepLineActive: {
+    backgroundColor: '#C4B5FD',
+  },
+  inputGroupPremium: {
+    marginBottom: 25,
+  },
+  inputLabelPremium: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#334155',
+    marginBottom: 12,
+    marginLeft: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  inputContainerPremium: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    height: 64,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  inputContainerActive: {
+    borderColor: '#8B5CF6',
+    backgroundColor: '#F5F3FF',
+  },
+  inputIconLeft: {
+    marginRight: 12,
+  },
+  textInputPremium: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  inputHintPremium: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 10,
+    marginLeft: 6,
+    fontWeight: '500',
+  },
+  qrGroupPremium: {
+    marginBottom: 35,
+  },
+  premiumQrBox: {
+    width: '100%',
+    height: 240,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 30,
+    borderWidth: 2,
+    borderColor: '#E2E8F0',
+    borderStyle: 'dashed',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  premiumQrBoxActive: {
+    borderStyle: 'solid',
+    borderColor: '#8B5CF6',
+    backgroundColor: '#FFF',
+  },
+  premiumQrPreview: {
+    width: '100%',
+    height: '100%',
+  },
+  qrImageLarge: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'contain',
+  },
+  qrOverlayPremium: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.03)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qrChangeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 25,
+    gap: 8,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  qrChangeText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  qrPlaceholderPremium: {
+    alignItems: 'center',
+    padding: 30,
+  },
+  qrIconWrapperPremium: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#F5F3FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  qrTitlePremium: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#1E293B',
+    marginBottom: 8,
+  },
+  qrSubtitlePremium: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  uploadBtnPremium: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 15,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#8B5CF6',
+  },
+  uploadBtnTextPremium: {
+    color: '#8B5CF6',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  premiumSubmitBtn: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    height: 70,
+    elevation: 10,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.3,
+    shadowRadius: 15,
+    marginBottom: 20,
+  },
+  premiumSubmitBtnDisabled: {
+    opacity: 0.6,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
+  premiumSubmitGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  premiumSubmitText: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  securityInfoPremium: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  securityTextPremium: {
+    fontSize: 12,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
+  setupPaymentBtn: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    elevation: 2,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  setupPaymentGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  miniQrPreview: {
+    width: 24,
+    height: 24,
+    borderRadius: 4,
+    backgroundColor: '#FFF',
+  },
+  activeUpiBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginTop: 4,
+    alignSelf: 'flex-start',
+    gap: 4,
+    borderWidth: 1,
+    borderColor: '#DCFCE7',
+  },
+  activeUpiText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.successGreen,
+  },
+  setupPaymentText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  // Premium Modal Styles
+  modalContentPremium: {
+    backgroundColor: '#FFF',
+    borderTopLeftRadius: 40,
+    borderTopRightRadius: 40,
+    paddingTop: 12,
+    maxHeight: '90%',
+  },
+  modalHandlePremium: {
+    width: 40,
+    height: 5,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 10,
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  modalHeaderPremium: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  modalTitlePremium: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#1E293B',
+    letterSpacing: -0.5,
+  },
+  modalSubtitlePremium: {
+    fontSize: 14,
+    color: '#64748B',
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  closeBtnCirclePremium: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  upiModalBodyPremium: {
+    padding: 24,
+  },
+  qrSectionPremium: {
+    marginBottom: 24,
+  },
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -1356,10 +2551,425 @@ const styles = StyleSheet.create({
   headerLeft: {
     flex: 1,
   },
+  viewScreenshotBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F5F3FF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+  },
+  viewScreenshotText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryBlue,
+  },
   headerTitle: {
     fontSize: 24,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  onboardingContainer: {
+    flex: 1,
+    backgroundColor: '#FFF',
+  },
+  onboardingScroll: {
+    flexGrow: 1,
+    padding: 30,
+    justifyContent: 'center',
+  },
+  onboardingHeader: {
+    alignItems: 'center',
+    marginBottom: 40,
+  },
+  onboardingIconCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#F5F3FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  onboardingTitle: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#1E293B',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  onboardingSubtitle: {
+    fontSize: 15,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 22,
+    paddingHorizontal: 10,
+  },
+  onboardingCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 30,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    marginBottom: 30,
+    shadowColor: '#6366F1',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.05,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  onboardingStep: {
+    marginBottom: 24,
+  },
+  onboardingStepHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 15,
+    gap: 12,
+  },
+  // Setup Gate Styles (White Card UI)
+  setupGateContainer: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  setupGateContent: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  setupGateCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.1,
+    shadowRadius: 15,
+    elevation: 8,
+    position: 'relative',
+  },
+  setupGateClose: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 10,
+  },
+  setupGateHeader: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  setupGateIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#F5F3FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  setupGatePulse: {
+    position: 'absolute',
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: 'rgba(139, 92, 246, 0.1)',
+  },
+  setupGateTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#1E293B',
+    marginBottom: 4,
+    textAlign: 'center',
+  },
+  setupGateSubtitle: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+    paddingHorizontal: 5,
+  },
+  setupGateBody: {
+    gap: 12,
+  },
+  setupGateInputGroup: {
+    gap: 6,
+  },
+  setupGateLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+    marginLeft: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  setupGateInput: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 48,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 10,
+  },
+  setupGateInputActive: {
+    borderColor: '#8B5CF6',
+    backgroundColor: '#F5F3FF',
+  },
+  setupGateTextInput: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+  setupGateQrGroup: {
+    gap: 6,
+  },
+  setupGateQrBox: {
+    width: '100%',
+    height: 140,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderStyle: 'dashed',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  setupGateQrBoxActive: {
+    borderStyle: 'solid',
+    borderColor: '#8B5CF6',
+    backgroundColor: '#FFF',
+  },
+  setupGateQrPreview: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  setupGateQrImage: {
+    width: '90%',
+    height: '90%',
+    resizeMode: 'contain',
+  },
+  setupGateQrBadge: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    backgroundColor: '#8B5CF6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    gap: 3,
+  },
+  setupGateQrBadgeText: {
+    color: '#FFF',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  setupGateQrPlaceholder: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  setupGateQrText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#8B5CF6',
+  },
+  setupGateBtn: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    height: 48,
+    marginTop: 6,
+  },
+  setupGateBtnDisabled: {
+    opacity: 0.6,
+  },
+  setupGateBtnGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  setupGateBtnText: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  setupGateFooter: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+  },
+  setupGateFooterText: {
+    fontSize: 11,
+    color: '#94A3B8',
+    fontWeight: '500',
+  },
+  onboardingStepHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 12,
+  },
+  onboardingStepNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#8B5CF6',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  onboardingStepNumberText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  onboardingStepLabel: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#334155',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  onboardingInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    height: 60,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    gap: 12,
+  },
+  onboardingInputBoxActive: {
+    borderColor: '#8B5CF6',
+    backgroundColor: '#F5F3FF',
+  },
+  onboardingTextInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  onboardingQrBox: {
+    width: '100%',
+    height: 180,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#E2E8F0',
+    borderStyle: 'dashed',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  onboardingQrBoxActive: {
+    borderStyle: 'solid',
+    borderColor: '#8B5CF6',
+    backgroundColor: '#F5F3FF',
+  },
+  onboardingQrPreview: {
+    width: '100%',
+    height: '100%',
+  },
+  onboardingQrImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'contain',
+  },
+  onboardingQrOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.02)',
+    justifyContent: 'flex-end',
+    alignItems: 'flex-end',
+    padding: 12,
+  },
+  onboardingChangeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#8B5CF6',
+    gap: 6,
+  },
+  onboardingChangeText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  onboardingQrPlaceholder: {
+    alignItems: 'center',
+    gap: 10,
+  },
+  onboardingQrIconWrapper: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#FFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  onboardingQrPlaceholderText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#8B5CF6',
+  },
+  onboardingSubmitBtn: {
+    borderRadius: 20,
+    overflow: 'hidden',
+    height: 64,
+    elevation: 8,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+  },
+  onboardingSubmitDisabled: {
+    opacity: 0.5,
+    elevation: 0,
+  },
+  onboardingSubmitGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+  },
+  onboardingSubmitText: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  onboardingFooter: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 30,
+    gap: 6,
+  },
+  onboardingFooterText: {
+    fontSize: 12,
+    color: '#94A3B8',
+    fontWeight: '600',
   },
   headerSubtitle: {
     fontSize: 14,
@@ -1412,20 +3022,6 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     marginHorizontal: 12,
   },
-  downloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  downloadBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.primaryBlue,
-    marginLeft: 6,
-  },
   
   // Summary Cards
   summaryCards: {
@@ -1444,6 +3040,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 8,
     elevation: 3,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  summaryCardActive: {
+    borderColor: COLORS.primaryBlue,
+    backgroundColor: '#F5F3FF',
   },
   summaryCardGreen: {
     borderTopWidth: 3,
@@ -2029,14 +3631,6 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     alignItems: 'center',
   },
-  downloadIconBg: {
-    width: 80,
-    height: 80,
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
   centerModalTitle: {
     fontSize: 22,
     fontWeight: '700',
@@ -2048,23 +3642,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     textAlign: 'center',
     marginBottom: 24,
-  },
-  downloadActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryBlue,
-    paddingVertical: 14,
-    paddingHorizontal: 24,
-    borderRadius: 12,
-    width: '100%',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  downloadActionText: {
-    color: '#FFF',
-    fontSize: 15,
-    fontWeight: '600',
-    marginLeft: 8,
   },
   cancelBtn: {
     paddingVertical: 12,
@@ -2130,26 +3707,61 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginLeft: 8,
   },
-  verificationAlert: {
-    marginBottom: 16,
+  premiumVerificationAlert: {
+    marginHorizontal: 20,
+    marginBottom: 20,
+    borderRadius: 20,
+    overflow: 'hidden',
+    elevation: 8,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
   },
   verificationGradient: {
-    borderRadius: 16,
-    padding: 16,
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
   },
   alertContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+    gap: 12,
   },
-  alertText: {
+  alertIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  alertTitle: {
     color: '#FFF',
     fontSize: 14,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  alertText: {
+    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 13,
     fontWeight: '600',
-    marginLeft: 12,
+  },
+  alertActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    gap: 4,
+  },
+  alertActionText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   // Premium Verification Modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
@@ -2164,17 +3776,58 @@ const styles = StyleSheet.create({
   dateDisplay: { flex: 1, alignItems: 'center' },
   dateText: { fontSize: 16, fontWeight: '700', color: COLORS.textPrimary },
   requestsList: { flex: 1 },
-  proofCard: { backgroundColor: '#F8FAFC', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 16 },
-  proofHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  proofCard: { 
+    backgroundColor: '#FFFFFF', 
+    borderRadius: 24, 
+    padding: 24, 
+    borderWidth: 1, 
+    borderColor: '#F1F5F9', 
+    marginBottom: 24,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  proofHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   proofTenantInfo: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  proofAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.primaryBlue, justifyContent: 'center', alignItems: 'center', marginRight: 12 },
-  proofAvatarText: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
-  proofName: { fontSize: 16, fontWeight: '600', color: COLORS.textPrimary },
-  proofRoom: { fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
-  proofAmount: { fontSize: 18, fontWeight: '800', color: COLORS.primaryBlue },
-  proofLabel: { fontSize: 11, color: COLORS.textSecondary, textTransform: 'uppercase', marginBottom: 8 },
-  screenshotPlaceholder: { width: '100%', height: 180, backgroundColor: '#EDF2F7', borderRadius: 12, justifyContent: 'center', alignItems: 'center', borderStyle: 'dashed', borderWidth: 2, borderColor: '#CBD5E0', overflow: 'hidden' },
-  screenshotImage: { width: '100%', height: '100%', resizeMode: 'cover' },
+  proofAvatar: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#EEF2FF', justifyContent: 'center', alignItems: 'center', marginRight: 14 },
+  proofAvatarText: { fontSize: 20, fontWeight: '800', color: COLORS.primaryBlue },
+  proofName: { fontSize: 17, fontWeight: '700', color: '#1E293B' },
+  proofRoom: { fontSize: 13, color: '#64748B', fontWeight: '500', marginTop: 2 },
+  proofAmount: { fontSize: 20, fontWeight: '900', color: COLORS.primaryBlue },
+  proofLabel: { fontSize: 12, color: '#64748B', fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
+  screenshotPlaceholder: { 
+    width: '100%', 
+    height: 300, 
+    backgroundColor: '#F1F5F9', 
+    borderRadius: 20, 
+    justifyContent: 'center', 
+    alignItems: 'center', 
+    borderStyle: 'solid', 
+    borderWidth: 1, 
+    borderColor: '#E2E8F0', 
+    overflow: 'hidden',
+    marginVertical: 10,
+  },
+  screenshotImage: { width: '100%', height: '100%', resizeMode: 'contain' },
+  zoomBadge: {
+    position: 'absolute',
+    bottom: 12,
+    right: 12,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    gap: 4,
+  },
+  zoomText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   proofFooter: { marginTop: 16 },
   proofTimestamp: { fontSize: 12, color: COLORS.textSecondary, marginBottom: 12 },
   proofActions: {
@@ -2295,7 +3948,8 @@ const styles = StyleSheet.create({
   },
   fullImagePreview: {
     width: width,
-    height: height * 0.85,
+    height: height,
+    resizeMode: 'contain',
   },
 });
 

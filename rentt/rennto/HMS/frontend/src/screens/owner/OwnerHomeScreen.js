@@ -762,14 +762,14 @@
 //   //     }
 
 //   //     const response = await fetch(
-//   //       "http://192.168.1.12:8000/api/tenentbeds/",
+//   //       "http://192.168.1.15:8000/api/tenentbeds/",
 //   //       {
 //   //         method: "POST",
 //   //         body: formData,
 //   //       }
 //   //     );
 //   // const res1 = await fetch(
-//   //       "http://192.168.1.12:8000/api/apartmentbeds/",
+//   //       "http://192.168.1.15:8000/api/apartmentbeds/",
 //   //        {
 //   //         method: "POST",
 //   //         body: formData,
@@ -3217,14 +3217,14 @@ export default function BuildingScreen({ route }) {
   //     }
 
   //     const response = await fetch(
-  //       "http://192.168.1.12:8000/api/tenentbeds/",
+  //       "http://192.168.1.15:8000/api/tenentbeds/",
   //       {
   //         method: "POST",
   //         body: formData,
   //       }
   //     );
   // const res1 = await fetch(
-  //       "http://192.168.1.12:8000/api/apartmentbeds/",
+  //       "http://192.168.1.15:8000/api/apartmentbeds/",
   //        {
   //         method: "POST",
   //         body: formData,
@@ -3381,145 +3381,139 @@ export default function BuildingScreen({ route }) {
   };
   return (
     <View style={{ flex: 1, backgroundColor: "#F8F8FC" }}>
-
-      {/* HEADER HERO SECTION */}
-      <LinearGradient
-        colors={["#6C2BD9", "#8B5CF6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.headerHero}
-      >
-        {/* TOP BAR */}
-        <View style={styles.headerTopRow}>
-          {/* Location Pill */}
-          <View style={styles.locationPill}>
-            <Ionicons name="location-outline" size={14} color="#FFF" />
-            <Text numberOfLines={1} style={styles.locationPillText}>
-              {response_data?.address || t('location_not_set')}
-            </Text>
-          </View>
-
-          {/* Actions */}
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              onPress={() => setShowLanguageModal(true)}
-              style={styles.frostedIconBtn}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="globe-outline" size={20} color="#FFF" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => navigation.navigate("OwnerNotificationScreen", { email: email })}
-              style={styles.frostedIconBtn}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="notifications-outline" size={20} color="#FFF" />
-              {(pendingCount + (unreadNotificationsCount || 0)) > 0 && (
-                <Animated.View style={styles.pulseBadge}>
-                  <Text style={styles.badgeText}>
-                    {pendingCount + (unreadNotificationsCount || 0)}
-                  </Text>
-                </Animated.View>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* GREETINGS ROW */}
-        <View style={styles.greetingsRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.greetingTitle}>
-              Welcome Back,{"\n"}{ownerName || "Sandy"} 👋
-            </Text>
-            <View style={styles.premiumPropertyBadge}>
-              <View style={styles.pulsingIndicator} />
-              <Text style={styles.premiumPropertyText} numberOfLines={1}>
-                {response_data?.name || response_data?.property_name || t('my_property')}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.premiumIllustrationContainer}>
-            <View style={styles.glowRing1} />
-            <View style={styles.glowRing2} />
-            <Ionicons name="business" size={38} color="#FFF" />
-          </View>
-        </View>
-
-      </LinearGradient>
-
-      {/* STATS CARDS SECTION */}
-      <View style={styles.premiumStatsRow}>
-        {/* Card 1: Total Rooms */}
-        <TouchableOpacity
-          onPress={() => setFilterMode(null)}
-          style={styles.statsCardPremium}
-          activeOpacity={0.7}
-        >
-          <View style={[styles.statsIconBox, { backgroundColor: "rgba(108, 43, 217, 0.1)" }]}>
-            <Ionicons name="apps" size={18} color="#6C2BD9" />
-          </View>
-          <Text style={styles.statsNumber}>{totalRooms}</Text>
-          <Text style={styles.statsLabel}>Total Rooms</Text>
-        </TouchableOpacity>
-
-        {/* Card 2: Occupied */}
-        <TouchableOpacity
-          onPress={() => setFilterMode("occupied")}
-          style={styles.statsCardPremium}
-          activeOpacity={0.7}
-        >
-          <View style={[styles.statsIconBox, { backgroundColor: "rgba(34, 197, 94, 0.1)" }]}>
-            <Ionicons name="people" size={18} color="#22C55E" />
-          </View>
-          <Text style={styles.statsNumber}>{occupiedRooms}</Text>
-          <Text style={styles.statsLabel}>Occupied</Text>
-        </TouchableOpacity>
-
-        {/* Card 3: Vacant */}
-        <TouchableOpacity
-          onPress={() => setFilterMode("empty")}
-          style={styles.statsCardPremium}
-          activeOpacity={0.7}
-        >
-          <View style={[styles.statsIconBox, { backgroundColor: "rgba(239, 68, 68, 0.1)" }]}>
-            <Ionicons name="home" size={18} color="#EF4444" />
-          </View>
-          <Text style={styles.statsNumber}>{emptyRooms}</Text>
-          <Text style={styles.statsLabel}>Vacant</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* BUILDING OVERVIEW TITLE & TOGGLE */}
-      <View style={styles.overviewHeaderRow}>
-        <Text style={styles.overviewTitle}>Building Overview</Text>
-        <View style={styles.toggleContainer}>
-          <TouchableOpacity
-            onPress={() => setViewMode("floor")}
-            style={[styles.toggleBtn, viewMode === "floor" && styles.toggleBtnActive]}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.toggleText, viewMode === "floor" && styles.toggleTextActive]}>
-              Floor View
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setViewMode("list")}
-            style={[styles.toggleBtn, viewMode === "list" && styles.toggleBtnActive]}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.toggleText, viewMode === "list" && styles.toggleTextActive]}>
-              List View
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: 110 }}
+        contentContainerStyle={{ paddingBottom: 30 }}
         showsVerticalScrollIndicator={false}
+        stickyHeaderIndices={[2]}
       >
+        {/* HEADER HERO SECTION */}
+        <LinearGradient
+          colors={["#6C2BD9", "#8B5CF6"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.headerHero}
+        >
+          {/* TOP BAR */}
+          <View style={styles.headerTopRow}>
+            {/* Location Pill */}
+            <View style={styles.locationPill}>
+              <Ionicons name="location-outline" size={14} color="#FFF" />
+              <Text numberOfLines={1} style={styles.locationPillText}>
+                {response_data?.address || t('location_not_set')}
+              </Text>
+            </View>
+
+            {/* Actions */}
+            <View style={styles.headerActions}>
+              <TouchableOpacity
+                onPress={() => navigation.navigate("OwnerNotificationScreen", { email: email })}
+                style={styles.frostedIconBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="notifications-outline" size={20} color="#FFF" />
+                {(pendingCount + (unreadNotificationsCount || 0)) > 0 && (
+                  <Animated.View style={styles.pulseBadge}>
+                    <Text style={styles.badgeText}>
+                      {pendingCount + (unreadNotificationsCount || 0)}
+                    </Text>
+                  </Animated.View>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* GREETINGS ROW */}
+          <View style={styles.greetingsRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.greetingTitle}>
+                Welcome Back,{"\n"}{ownerName || "Sandy"} 👋
+              </Text>
+              <View style={styles.premiumPropertyBadge}>
+                <View style={styles.pulsingIndicator} />
+                <Text style={styles.premiumPropertyText} numberOfLines={1}>
+                  {response_data?.name || response_data?.property_name || t('my_property')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.premiumIllustrationContainer}>
+              <View style={styles.glowRing1} />
+              <View style={styles.glowRing2} />
+              <Ionicons name="business" size={38} color="#FFF" />
+            </View>
+          </View>
+
+        </LinearGradient>
+
+        {/* STATS CARDS SECTION */}
+        <View style={styles.premiumStatsRow}>
+          {/* Card 1: Total Rooms */}
+          <TouchableOpacity
+            onPress={() => setFilterMode(null)}
+            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.statsIconBox, { backgroundColor: "rgba(108, 43, 217, 0.1)" }]}>
+              <Ionicons name="apps" size={18} color="#6C2BD9" />
+            </View>
+            <Text style={styles.statsNumber}>{totalRooms}</Text>
+            <Text style={styles.statsLabel}>Total Rooms</Text>
+          </TouchableOpacity>
+
+          {/* Card 2: Occupied */}
+          <TouchableOpacity
+            onPress={() => setFilterMode("occupied")}
+            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.statsIconBox, { backgroundColor: "rgba(34, 197, 94, 0.1)" }]}>
+              <Ionicons name="people" size={18} color="#22C55E" />
+            </View>
+            <Text style={styles.statsNumber}>{occupiedRooms}</Text>
+            <Text style={styles.statsLabel}>Occupied</Text>
+          </TouchableOpacity>
+
+          {/* Card 3: Vacant */}
+          <TouchableOpacity
+            onPress={() => setFilterMode("empty")}
+            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.statsIconBox, { backgroundColor: "rgba(239, 68, 68, 0.1)" }]}>
+              <Ionicons name="home" size={18} color="#EF4444" />
+            </View>
+            <Text style={styles.statsNumber}>{emptyRooms}</Text>
+            <Text style={styles.statsLabel}>Vacant</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* BUILDING OVERVIEW TITLE & TOGGLE */}
+        <View style={{ backgroundColor: "#F8F8FC", paddingTop: 16, paddingBottom: 10 }}>
+          <View style={[styles.overviewHeaderRow, { marginTop: 0, marginBottom: 0 }]}>
+            <Text style={styles.overviewTitle}>Building Overview</Text>
+            <View style={styles.toggleContainer}>
+              <TouchableOpacity
+                onPress={() => setViewMode("floor")}
+                style={[styles.toggleBtn, viewMode === "floor" && styles.toggleBtnActive]}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.toggleText, viewMode === "floor" && styles.toggleTextActive]}>
+                  Floor View
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setViewMode("list")}
+                style={[styles.toggleBtn, viewMode === "list" && styles.toggleBtnActive]}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.toggleText, viewMode === "list" && styles.toggleTextActive]}>
+                  List View
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
         {/* CONDITIONALLY RENDER FLOOR OR LIST VIEW */}
         {viewMode === "floor" ? (
           <View style={styles.floorPlanRow}>
@@ -3527,6 +3521,7 @@ export default function BuildingScreen({ route }) {
             <View style={styles.floorSidebarCard}>
               <ScrollView
                 ref={sidebarRef}
+                nestedScrollEnabled={true}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingVertical: 10, alignItems: "center" }}
               >
@@ -4337,58 +4332,7 @@ export default function BuildingScreen({ route }) {
       </Modal>
 
       {/* Language Selection Modal */}
-      <Modal
-        visible={showLanguageModal}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setShowLanguageModal(false)}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 20, minHeight: 400 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <Text style={{ fontSize: 20, fontWeight: 'bold' }}>{t('select_language')}</Text>
-              <TouchableOpacity onPress={() => setShowLanguageModal(false)}>
-                <Ionicons name="close" size={24} color="#000" />
-              </TouchableOpacity>
-            </View>
 
-            {[
-              { id: 'en', name: 'English', subName: 'Default', icon: '🇺🇸' },
-              { id: 'hi', name: 'हिन्दी', subName: 'Hindi', icon: '🟠' },
-              { id: 'te', name: 'తెలుగు', subName: 'Telugu', icon: '🔵' },
-              { id: 'kn', name: 'ಕನ್ನಡ', subName: 'Kannada', icon: '🟢' },
-              { id: 'ta', name: 'தமிழ்', subName: 'Tamil', icon: '🟣' },
-            ].map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                onPress={() => {
-                  changeLanguage(item.id);
-                  setShowLanguageModal(false);
-                }}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  padding: 15,
-                  borderRadius: 15,
-                  marginBottom: 10,
-                  backgroundColor: language === item.id ? 'rgba(122, 63, 196, 0.1)' : '#f9f9f9',
-                  borderWidth: 1,
-                  borderColor: language === item.id ? '#7A3FC4' : '#eee',
-                }}
-              >
-                <Text style={{ fontSize: 24, marginRight: 15 }}>{item.icon}</Text>
-                <View>
-                  <Text style={{ fontSize: 16, fontWeight: 'bold', color: language === item.id ? '#7A3FC4' : '#333' }}>{item.name}</Text>
-                  <Text style={{ fontSize: 12, color: '#666' }}>{item.subName}</Text>
-                </View>
-                {language === item.id && (
-                  <Ionicons name="checkmark-circle" size={24} color="#7A3FC4" style={{ marginLeft: 'auto' }} />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -5180,18 +5124,15 @@ const styles = StyleSheet.create({
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#FFF",
     borderRadius: 20,
     paddingVertical: 14,
     paddingHorizontal: 8,
     marginHorizontal: 4,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.15,
     shadowRadius: 8,
-    elevation: 3,
-    borderWidth: 1.5,
-    borderColor: "transparent",
+    elevation: 4,
   },
   statsIconBox: {
     width: 32,
@@ -5273,7 +5214,7 @@ const styles = StyleSheet.create({
     elevation: 3,
     paddingVertical: 8,
     alignItems: "center",
-    height: Dimensions.get("window").height * 0.52,
+    height: Dimensions.get("window").height - 150,
   },
   floorSidebarPill: {
     width: 36,
@@ -5312,7 +5253,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 12,
     elevation: 4,
-    height: Dimensions.get("window").height * 0.52,
+    height: Dimensions.get("window").height - 150,
   },
   roomGridHeader: {
     flexDirection: "row",
@@ -5578,6 +5519,7 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     justifyContent: "center",
     alignItems: "center",
+
     marginBottom: 8,
   },
   shortcutText: {

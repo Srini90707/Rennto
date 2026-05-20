@@ -794,12 +794,11 @@ def get_commercialbeds(request, email):
 
 @api_view(['DELETE'])
 def delete_hostel_tenant(request, phone):
-    try:
-        tenant = TenantBeds.objects.get(phone=phone)
-    except TenantBeds.DoesNotExist:
+    tenants = TenantBeds.objects.filter(phone=phone)
+    if not tenants.exists():
         return Response({"error": "Tenant not found"}, status=404)
 
-    tenant.delete()
+    tenants.delete()
 
     return Response({
         "message": "Tenant deleted successfully"
@@ -835,9 +834,8 @@ def delete_commercial_tenant(request, phone):
 
 @api_view(['PATCH'])
 def update_hostel_tenant(request, phone):
-    try:
-        tenant = TenantBeds.objects.get(phone=phone)
-    except TenantBeds.DoesNotExist:
+    tenant = TenantBeds.objects.filter(phone=phone).first()
+    if not tenant:
         return Response({"error": "Tenant not found"}, status=404)
 
     serializer = TenantBedSerializer(tenant, data=request.data, partial=True)
@@ -848,9 +846,8 @@ def update_hostel_tenant(request, phone):
 
 @api_view(['PATCH'])
 def update_apartment_tenant(request, phone):
-    try:
-        tenant = ApartmentTenantBeds.objects.get(phone=phone)
-    except ApartmentTenantBeds.DoesNotExist:
+    tenant = ApartmentTenantBeds.objects.filter(phone=phone).first()
+    if not tenant:
         return Response({"error": "Tenant not found"}, status=404)
 
     serializer = ApartmentBedSerializer(tenant, data=request.data, partial=True)
@@ -862,9 +859,8 @@ def update_apartment_tenant(request, phone):
 
 @api_view(['PATCH'])
 def update_commercial_tenant(request, phone):
-    try:
-        tenant = CommercialTenantBeds.objects.get(phone=phone)
-    except CommercialTenantBeds.DoesNotExist:
+    tenant = CommercialTenantBeds.objects.filter(phone=phone).first()
+    if not tenant:
         return Response({"error": "Tenant not found"}, status=404)
 
     serializer = CommercialBedSerializer(tenant, data=request.data, partial=True)
@@ -1087,81 +1083,134 @@ def get_all_steps_data(request):
 @api_view(['GET'])
 def tenantdetails(request, email):
  
-    tenant = Tenent.objects.filter(email=email).first()
+    try:
+        tenant = Tenent.objects.filter(email=email).first()
  
-    if not tenant:
-        return Response({"error": "Tenant not found"}, status=404)
+        if not tenant:
+            return Response(
+                {"error": "Tenant not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
  
-    property_type = "N/A"
-    location = "N/A"
+        # =========================================
+        # PROFILE IMAGE
+        # =========================================
+        image_url = None
  
-    if tenant.owner:
+        if tenant.identityImage:
+            image_url = request.build_absolute_uri(
+                tenant.identityImage.url
+            )
  
-        # HOSTEL
-        hostel = StayHostelDetails.objects.filter(owner=tenant.owner).first()
+        # =========================================
+        # PROPERTY DETAILS
+        # =========================================
+        property_name = "N/A"
+        property_type = "N/A"
+        location = "N/A"
  
-        if hostel:
-            property_type = hostel.hostelName or hostel.stayType
-            location = hostel.location
+        if tenant.owner:
  
-        else:
-            # APARTMENT
-            apartment = ApartmentStayDetails.objects.filter(owner=tenant.owner).first()
+            # HOSTEL
+            hostel = StayHostelDetails.objects.filter(
+                owner=tenant.owner
+            ).first()
  
-            if apartment:
-                property_type = apartment.apartmentName or apartment.stayType
-                location = apartment.location
+            if hostel:
+                property_name = hostel.hostelName
+                property_type = hostel.stayType
+                location = hostel.location
  
             else:
-                # COMMERCIAL
-                commercial = CommericialDetails.objects.filter(owner=tenant.owner).first()
+                # APARTMENT
+                apartment = ApartmentStayDetails.objects.filter(
+                    owner=tenant.owner
+                ).first()
  
-                if commercial:
-                    property_type = commercial.commercialName or commercial.stayType
-                    location = commercial.location
+                if apartment:
+                    property_name = apartment.apartmentName
+                    property_type = apartment.stayType
+                    location = apartment.location
  
-    # =========================================
-    # ALLOTMENT DETAILS (ROOM & FLOOR)
-    # =========================================
-    room_no = "N/A"
-    floor_no = "N/A"
-
-    # 1. Check Hostel Allotment
-    hostel_bed = TenantBeds.objects.filter(email__iexact=tenant.email).first()
-    if hostel_bed:
-        room_no = hostel_bed.roomno
-        floor_no = hostel_bed.floor
-    else:
-        # 2. Check Apartment Allotment
-        apt_bed = ApartmentTenantBeds.objects.filter(email__iexact=tenant.email).first()
-        if apt_bed:
-            room_no = apt_bed.flatno
-            floor_no = apt_bed.floor
+                else:
+                    # COMMERCIAL
+                    commercial = CommericialDetails.objects.filter(
+                        owner=tenant.owner
+                    ).first()
+ 
+                    if commercial:
+                        property_name = commercial.commercialName
+                        property_type = commercial.stayType
+                        location = commercial.location
+ 
+        # =========================================
+        # ROOM / FLOOR DETAILS
+        # =========================================
+        room_no = "N/A"
+        floor_no = "N/A"
+ 
+        # HOSTEL TENANT
+        hostel_bed = TenantBeds.objects.filter(
+            email__iexact=tenant.email
+        ).first()
+ 
+        if hostel_bed:
+            room_no = hostel_bed.roomno
+            floor_no = hostel_bed.floor
+ 
         else:
-            # 3. Check Commercial Allotment
-            comm_bed = CommercialTenantBeds.objects.filter(email__iexact=tenant.email).first()
-            if comm_bed:
-                room_no = comm_bed.sectionNo
-                floor_no = comm_bed.floor
-
-    data = {
-        "id": tenant.id,
-        "name": tenant.name,
-        "phone": tenant.phone,
-        "email": tenant.email,
-        "gender": tenant.gender,
-        "status": getattr(tenant, "status", "pending"),
-
-        # PROPERTY DETAILS
-        "property_type": property_type,
-        "location": location,
-        "room_number": room_no if room_no is not None else "N/A",
-        "floor_number": floor_no if floor_no is not None else "N/A",
-    }
+            # APARTMENT TENANT
+            apt_bed = ApartmentTenantBeds.objects.filter(
+                email__iexact=tenant.email
+            ).first()
  
-    print(data)
+            if apt_bed:
+                room_no = apt_bed.flatno
+                floor_no = apt_bed.floor
  
-    return Response(data)
+            else:
+                # COMMERCIAL TENANT
+                comm_bed = CommercialTenantBeds.objects.filter(
+                    email__iexact=tenant.email
+                ).first()
+ 
+                if comm_bed:
+                    room_no = comm_bed.sectionNo
+                    floor_no = comm_bed.floor
+ 
+        # =========================================
+        # RESPONSE
+        # =========================================
+        data = {
+            "id": tenant.id,
+            "name": tenant.name,
+            "email": tenant.email,
+            "phone": tenant.phone,
+            "gender": tenant.gender,
+            "identityType": tenant.identityType,
+            "identityImage": image_url,
+ 
+            # PROPERTY
+            "property_name": property_name,
+            "property_type": property_type,
+            "location": location,
+ 
+            # ROOM
+            "room_number": room_no,
+            "floor_number": floor_no,
+ 
+            "status": getattr(tenant, "status", "pending"),
+        }
+ 
+        return Response(data, status=status.HTTP_200_OK)
+ 
+    except Exception as e:
+        return Response(
+            {"error": str(e)},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
 
 @api_view(['PUT'])
 def tenant_profile_update(request, email):
@@ -1294,20 +1343,20 @@ import time
 
 @api_view(['GET'])
 def get_tenant_payment_details(request, email):
-
+ 
     try:
-
+ 
         # =========================================
         # TENANT
         # =========================================
         tenant_email = email.strip().lower()
-
+ 
         tenant = Tenent.objects.get(
             email__iexact=tenant_email
         )
-
+ 
         tenant_phone = (tenant.phone or "").strip()
-
+ 
         # =========================================
         # ACCEPTED JOIN REQUEST
         # =========================================
@@ -1315,76 +1364,76 @@ def get_tenant_payment_details(request, email):
             tenant=tenant,
             status='accepted'
         ).order_by('-created_at').first()
-
+ 
         if not request_obj:
-
+ 
             return Response(
                 {
                     "error": "No approved property found."
                 },
                 status=status.HTTP_404_NOT_FOUND
             )
-
+ 
         owner = request_obj.owner
-
+ 
         # =========================================
         # BANK DETAILS
         # =========================================
         bank_details = BankDetails.objects.filter(
             owner=owner
         ).first()
-
+ 
         if not bank_details:
-
+ 
             return Response(
                 {
                     "error": "Owner payment details not found."
                 },
                 status=status.HTTP_404_NOT_FOUND
             )
-
+ 
         # =========================================
         # DEFAULT VALUES
         # =========================================
         rent = 0
         due_date = None
         checkin_date = None
-
+ 
         # =========================================
         # PROPERTY TYPE
         # =========================================
         p_type = (
             request_obj.property_type or ""
         ).lower()
-
+ 
         all_tables = [
             TenantBeds,
             ApartmentTenantBeds,
             CommercialTenantBeds
         ]
-
+ 
         primary_table = None
-
+ 
         if p_type == 'hostel':
-
+ 
             primary_table = TenantBeds
-
+ 
         elif p_type == 'apartment':
-
+ 
             primary_table = ApartmentTenantBeds
-
+ 
         elif p_type == 'commercial':
-
+ 
             primary_table = CommercialTenantBeds
-
+ 
         # =========================================
         # FIND TENANT RECORD
         # =========================================
         record = None
-
+ 
         # PRIMARY TABLE SEARCH
         if primary_table:
-
+ 
             record = primary_table.objects.filter(
                 (
                     Q(email__iexact=tenant_email) |
@@ -1392,12 +1441,12 @@ def get_tenant_payment_details(request, email):
                 ),
                 owner_email=owner.email
             ).order_by('-id').first()
-
+ 
         # FALLBACK SEARCH
         if not record:
-
+ 
             for table in all_tables:
-
+ 
                 record = table.objects.filter(
                     (
                         Q(email__iexact=tenant_email) |
@@ -1405,62 +1454,62 @@ def get_tenant_payment_details(request, email):
                     ),
                     owner_email=owner.email
                 ).order_by('-id').first()
-
+ 
                 if record:
                     break
-
+ 
         # =========================================
         # RECORD FOUND
         # =========================================
         if record:
-
+ 
             # RENT
             rent = float(record.rent or 0)
-
+ 
             print("TENANT RECORD FOUND")
             print("CHECKIN:", record.checkIn)
-
+ 
             # =========================================
             # CHECKIN DATE
             # =========================================
             if record.checkIn:
-
+ 
                 try:
-
+ 
                     # DateField already returns date object
                     checkin_date = record.checkIn
-
+ 
                     print("CHECKIN DATE:", checkin_date)
-
+ 
                     # INITIAL DUE DATE IS CHECKIN DATE
                     due_date = checkin_date
-
+ 
                     print("DUE DATE:", due_date)
-
+ 
                 except Exception as e:
-
+ 
                     print(
                         "DUE DATE ERROR:",
                         str(e)
                     )
-
+ 
                     due_date = None
-
+ 
         else:
-
+ 
             print("NO TENANT RECORD FOUND")
-
+ 
         # =========================================
         # RENT FALLBACK
         # =========================================
         if rent == 0:
             # 1. Try to find a previous successful payment for this specific property
             prev_p = Payment.objects.filter(
-                owner_email=owner.email, 
+                owner_email=owner.email,
                 property_name=request_obj.property_name,
                 status='SUCCESS'
             ).order_by('-id').first()
-            
+           
             if prev_p:
                 rent = prev_p.amount
             else:
@@ -1471,7 +1520,7 @@ def get_tenant_payment_details(request, email):
                     property_name=request_obj.property_name,
                     status='accepted'
                 ).exclude(tenant=tenant)
-                
+               
                 found_rent = 0
                 for req in other_requests:
                     # Check each bed table for this other tenant
@@ -1482,13 +1531,13 @@ def get_tenant_payment_details(request, email):
                             break
                     if found_rent > 0:
                         break
-                
+               
                 if found_rent > 0:
                     rent = found_rent
                 else:
                     # 3. Last Resort: Check any payment record (even pending) for this property
                     any_p = Payment.objects.filter(
-                        owner_email=owner.email, 
+                        owner_email=owner.email,
                         property_name=request_obj.property_name
                     ).order_by('-id').first()
                     if any_p:
@@ -1496,7 +1545,7 @@ def get_tenant_payment_details(request, email):
                     else:
                         # If still 0, maybe use a default or log it
                         print(f"   [BACKEND] No rent found for property: {request_obj.property_name}")
-
+ 
         # =========================================
         # DATE FALLBACK (FROM JOIN REQUEST)
         # =========================================
@@ -1510,27 +1559,27 @@ def get_tenant_payment_details(request, email):
                     pass
             except Exception as e:
                 print(f"Check-in parse error: {e}")
-
+ 
         if not due_date and checkin_date:
             try:
                 due_date = checkin_date
             except:
                 pass
-
+ 
         # =========================================
         # TRANSACTION REF
         # =========================================
         txn_ref = (
             f"OTMS{int(time.time()*1000)}"
         )
-
+ 
         # =========================================
         # PAYMENT STATUS CALCULATION
         # =========================================
         payment_status = 'Pending'
         current_month = timezone.now().month
         current_year = timezone.now().year
-
+ 
         # 1. Check for SUCCESSFUL payment this month
         has_paid = Payment.objects.filter(
             tenant_email__iexact=tenant_email,
@@ -1539,7 +1588,7 @@ def get_tenant_payment_details(request, email):
             created_at__year=current_year,
             created_at__month=current_month
         ).exists()
-
+ 
         if has_paid:
             payment_status = 'Paid'
             # If they already paid, the next due date should be next month
@@ -1554,7 +1603,7 @@ def get_tenant_payment_details(request, email):
                 created_at__year=current_year,
                 created_at__month=current_month
             ).exists()
-            
+           
             if has_pending:
                 payment_status = 'Verifying'
             elif due_date:
@@ -1566,7 +1615,7 @@ def get_tenant_payment_details(request, email):
                     payment_status = 'Due Today'
                 else:
                     payment_status = 'Pending'
-
+ 
         # =========================================
         # RESPONSE
         # =========================================
@@ -1574,62 +1623,62 @@ def get_tenant_payment_details(request, email):
             tenant_email__iexact=tenant_email,
             owner_email__iexact=owner.email
         ).order_by('-created_at').first()
-
+ 
         return Response({
-
+ 
             "ownerName":
                 owner.name if owner.name
                 else "Owner",
-
+ 
             "ownerEmail":
                 owner.email,
-
+ 
             "tenantName":
                 tenant.name if tenant.name
                 else "Tenant",
-
+ 
             "bankName":
                 bank_details.bankName
                 if bank_details.bankName
                 else "N/A",
-
+ 
             "upiId":
                 bank_details.upi_id
                 if bank_details.upi_id
                 else "",
-
+ 
             "propertyName":
                 request_obj.property_name
                 if request_obj.property_name
                 else "Property",
-
+ 
             "propertyType":
                 request_obj.property_type
                 if request_obj.property_type
                 else "hostel",
-
+ 
             "rent": rent,
-
+ 
             "checkIn":
                 checkin_date.strftime("%Y-%m-%d")
                 if checkin_date else None,
-
+ 
             "dueDate":
                 due_date.strftime("%Y-%m-%d")
                 if due_date else None,
-
+ 
             "txnRef": txn_ref,
-
+ 
             "status": payment_status,
-
+ 
             "lastPaymentStatus": last_p.status if last_p else None,
-
+ 
             "lastPaymentRef": last_p.txn_ref if last_p else None
-
+ 
         })
-
+ 
     except Tenent.DoesNotExist:
-
+ 
         return Response(
             {
                 "error":
@@ -1637,14 +1686,14 @@ def get_tenant_payment_details(request, email):
             },
             status=status.HTTP_404_NOT_FOUND
         )
-
+ 
     except Exception as e:
-
+ 
         print(
             "PAYMENT DETAILS ERROR:",
             str(e)
         )
-
+ 
         return Response(
             {
                 "error":
@@ -1652,6 +1701,7 @@ def get_tenant_payment_details(request, email):
             },
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
+   
     
 
 @api_view(['GET'])
@@ -1699,71 +1749,75 @@ def get_owner_full_details(request, email):
             status=status.HTTP_404_NOT_FOUND
         )
  
+    # ================= FILE URL BUILDER =================
     def build_file_url(file_field):
-        if file_field:
-            try:
-                return request.build_absolute_uri(file_field.url)
-            except Exception:
-                return None
+        if file_field and hasattr(file_field, 'url'):
+            return request.build_absolute_uri(file_field.url)
         return None
  
+    # ================= GALLERY URL BUILDER =================
     def build_gallery_urls(gallery_list):
         if not gallery_list:
             return []
-        return [
-            request.build_absolute_uri(settings.MEDIA_URL + str(path))
-            for path in gallery_list
-        ]
  
-    # ---------------- STEP 1 : OWNER DETAILS ----------------
+        urls = []
+ 
+        for img in gallery_list:
+            try:
+                urls.append(
+                    request.build_absolute_uri(
+                        settings.MEDIA_URL + str(img)
+                    )
+                )
+            except Exception:
+                pass
+ 
+        return urls
+ 
+    # ================= OWNER BASIC DETAILS =================
     step1 = {
         "id": owner.id,
-        "name": owner.name,
-        "email": owner.email,
-        "phone": owner.phone,
-        "status": owner.status,
-        "owner_img_field": build_file_url(getattr(owner, 'owner_img_field', None))
+        "name": owner.name if owner.name else "",
+        "email": owner.email if owner.email else "",
+        "phone": owner.phone if owner.phone else "",
+        "status": owner.status if owner.status else "",
+        "owner_img_field": build_file_url(
+            getattr(owner, 'owner_img_field', None)
+        ),
     }
  
-    # ---------------- STEP 2 : PROPERTY + BANK DETAILS ----------------
-    bank = BankDetails.objects.filter(owner=owner).first()
- 
-    bank_data = None
-    if bank:
-        bank_data = {
-            "bankName": bank.bankName,
-            "ifsc": bank.ifsc,
-            "accountNo": bank.accountNo,
-            "upiId": bank.upi_id
-        }
- 
-    property_data = None
     property_type = None
- 
-    hostel = StayHostelDetails.objects.filter(owner=owner).first()
-    apartment = ApartmentStayDetails.objects.filter(owner=owner).first()
-    commercial = CommericialDetails.objects.filter(owner=owner).first()
- 
-    # ---------------- STEP 3 : BUILDING LAYOUT ----------------
+    property_data = None
     building_layout = []
+ 
+    # ======================================================
+    # HOSTEL
+    # ======================================================
+    hostel = StayHostelDetails.objects.filter(owner=owner).first()
  
     if hostel:
         property_type = "hostel"
+ 
         property_data = {
             "id": hostel.id,
             "stayType": hostel.stayType,
-            "hostelName": hostel.hostelName,
+            "property_name": hostel.hostelName,
             "location": hostel.location,
             "hostelType": hostel.hostelType,
             "facilities": hostel.facilities if hostel.facilities else [],
-            "owner_ship_proof": build_file_url(getattr(hostel, 'owner_ship_proof', None)),
-            "gallery_images": build_gallery_urls(hostel.gallery_images),
+            "gallery_images": build_gallery_urls(
+                hostel.gallery_images
+            ),
         }
  
-        floors = HostelFloorRoom.objects.filter(hostel=hostel).order_by("floor", "roomNo")
+        floors = HostelFloorRoom.objects.filter(
+            hostel=hostel
+        ).order_by("floor", "roomNo")
+ 
         floor_map = {}
  
         for room in floors:
+ 
             if room.floor not in floor_map:
                 floor_map[room.floor] = []
  
@@ -1778,23 +1832,37 @@ def get_owner_full_details(request, email):
                 "rooms": rooms
             })
  
-    elif apartment:
+    # ======================================================
+    # APARTMENT
+    # ======================================================
+    apartment = ApartmentStayDetails.objects.filter(
+        owner=owner
+    ).first()
+ 
+    if apartment and not property_type:
+ 
         property_type = "apartment"
+ 
         property_data = {
             "id": apartment.id,
             "stayType": apartment.stayType,
-            "apartmentName": apartment.apartmentName,
+            "property_name": apartment.apartmentName,
             "location": apartment.location,
             "tenantType": apartment.tenantType,
             "facilities": apartment.facilities if apartment.facilities else [],
-            "owner_ship_proof": build_file_url(getattr(apartment, 'owner_ship_proof', None)),
-            "gallery_images": build_gallery_urls(apartment.gallery_images),
+            "gallery_images": build_gallery_urls(
+                apartment.gallery_images
+            ),
         }
  
-        floors = ApartmentFloorUnit.objects.filter(apartment=apartment).order_by("floor", "flatNo")
+        floors = ApartmentFloorUnit.objects.filter(
+            apartment=apartment
+        ).order_by("floor", "flatNo")
+ 
         floor_map = {}
  
         for flat in floors:
+ 
             if flat.floor not in floor_map:
                 floor_map[flat.floor] = []
  
@@ -1809,17 +1877,27 @@ def get_owner_full_details(request, email):
                 "flats": flats
             })
  
-    elif commercial:
+    # ======================================================
+    # COMMERCIAL
+    # ======================================================
+    commercial = CommericialDetails.objects.filter(
+        owner=owner
+    ).first()
+ 
+    if commercial and not property_type:
+ 
         property_type = "commercial"
+ 
         property_data = {
             "id": commercial.id,
             "stayType": commercial.stayType,
-            "commercialName": commercial.commercialName,
+            "property_name": commercial.commercialName,
             "location": commercial.location,
             "usage": commercial.usage,
             "facilities": commercial.facilities if commercial.facilities else [],
-            "owner_ship_proof": build_file_url(getattr(commercial, 'owner_ship_proof', None)),
-            "gallery_images": build_gallery_urls(commercial.gallery_images),
+            "gallery_images": build_gallery_urls(
+                commercial.gallery_images
+            ),
         }
  
         floors = CommercialFloor.objects.filter(
@@ -1829,6 +1907,7 @@ def get_owner_full_details(request, email):
         floor_map = {}
  
         for section in floors:
+ 
             if section.floorNo not in floor_map:
                 floor_map[section.floorNo] = []
  
@@ -1843,20 +1922,29 @@ def get_owner_full_details(request, email):
                 "sections": sections
             })
  
-    else:
+    # ======================================================
+    # NO PROPERTY
+    # ======================================================
+    if not property_type:
         return Response(
-            {"error": "No property found for this owner"},
+            {"error": "No property found"},
             status=status.HTTP_404_NOT_FOUND
         )
  
+    # ======================================================
+    # FINAL RESPONSE
+    # ======================================================
     response_data = {
         "message": "Owner full details fetched successfully",
+ 
         "property_type": property_type,
+ 
         "step1": step1,
+ 
         "step2": {
-            "property_details": property_data,
-            "bank_details": bank_data
+            "property_details": property_data
         },
+ 
         "step3": {
             "building_layout": building_layout
         }
@@ -1864,6 +1952,7 @@ def get_owner_full_details(request, email):
  
     return Response(response_data, status=status.HTTP_200_OK)
  
+
 @api_view(['PATCH'])
 def update_owner_status(request, email):
     try:

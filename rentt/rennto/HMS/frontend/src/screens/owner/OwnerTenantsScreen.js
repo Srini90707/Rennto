@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, SafeAreaView, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, SafeAreaView, StatusBar, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BASE_URL from '../../config/Api';
@@ -52,7 +52,17 @@ export default function OwnerTenantsScreen({ navigation }) {
         <Text style={styles.tenantName}>{item.name}</Text>
         <Text style={styles.tenantDetail}>{item.type} • Room {item.roomno || item.flatno || item.sectionNo}</Text>
       </View>
-      <TouchableOpacity style={styles.callButton}>
+      <TouchableOpacity
+        style={styles.callButton}
+        onPress={() => {
+          const phone = item.phone || item.mobile || item.contact;
+          if (phone) {
+            Linking.openURL(`tel:${phone}`);
+          } else {
+            alert('Phone number not available');
+          }
+        }}
+      >
         <Ionicons name="call" size={20} color="#7A3FC4" />
       </TouchableOpacity>
     </View>
@@ -101,7 +111,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight + 12 : 12,
+    paddingBottom: 12,
     backgroundColor: 'white',
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
@@ -146,16 +157,20 @@ const styles = StyleSheet.create({
   },
   tenantInfo: {
     flex: 1,
+    marginRight: 25, // Prevent overlap with call button
+    justifyContent: 'center',
   },
   tenantName: {
     fontSize: 16,
     fontWeight: '700',
     color: '#1F2937',
+    marginBottom: 4, // Add spacing between name and detail
+    lineHeight: 22,
   },
   tenantDetail: {
     fontSize: 14,
     color: '#6B7280',
-    marginTop: 2,
+    lineHeight: 20,
   },
   callButton: {
     padding: 10,

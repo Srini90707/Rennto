@@ -58,6 +58,8 @@ export default function OwnerProfile({ navigation }) {
   const [profileImage, setProfileImage] = useState(null);
 
   const scrollRef = useRef(null);
+  const scrollOffsetRef = useRef(0);
+  const [scrollOffset, setScrollOffset] = useState(0);
 
   // --- Animation State & Refs ---
   const [coords, setCoords] = useState(null);
@@ -252,6 +254,30 @@ export default function OwnerProfile({ navigation }) {
   }, [coords, animationFinished]);
   // ------------------------------
 
+  // --- Multi-Account Storage Helper ---
+  const upsertCurrentAccount = async (email, name, profileImg) => {
+    try {
+      const raw = await AsyncStorage.getItem('loggedInOwnerAccounts');
+      let accounts = raw ? JSON.parse(raw) : [];
+      const existingIndex = accounts.findIndex(a => a.email === email);
+      const accountData = {
+        email,
+        name: name || 'Owner',
+        profileImage: profileImg || null,
+        lastLogin: new Date().toISOString(),
+      };
+      if (existingIndex >= 0) {
+        accounts[existingIndex] = { ...accounts[existingIndex], ...accountData };
+      } else {
+        accounts.unshift(accountData);
+      }
+      await AsyncStorage.setItem('loggedInOwnerAccounts', JSON.stringify(accounts));
+    } catch (e) {
+      console.log('Upsert account error:', e);
+    }
+  };
+  // ------------------------------------
+
   useFocusEffect(
     useCallback(() => {
       fetchOwnerProfile();
@@ -283,6 +309,9 @@ export default function OwnerProfile({ navigation }) {
           location: data.step1.area || "Location missing"
         });
         setProfileImage(data.step1.owner_img_field);
+
+        // Upsert into multi-account storage
+        upsertCurrentAccount(email, data.step1.name, data.step1.owner_img_field);
 
         const stats = data.stats || { total_beds: 0, occupied_beds: 0, total_rent: 0 };
         setProperty({
@@ -424,6 +453,12 @@ export default function OwnerProfile({ navigation }) {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 100 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#7A3FC4"]} />}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          scrollOffsetRef.current = y;
+          if (!animationFinished) setScrollOffset(y);
+        }}
+        scrollEventThrottle={16}
       >
         {/* Header Gradient */}
         <LinearGradient
@@ -436,17 +471,10 @@ export default function OwnerProfile({ navigation }) {
             <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerBtn}>
               <Ionicons name="arrow-back" size={24} color="#5B21B6" />
             </TouchableOpacity>
-            <View style={{ flex: 1 }} />
-            <TouchableOpacity 
-              style={styles.headerBtn}
-              onPress={() => navigation.navigate('OwnerNotificationScreen')}
-            >
-              <Ionicons name="notifications-outline" size={24} color="#5B21B6" />
-            </TouchableOpacity>
           </View>
 
           <View ref={avatarRef} collapsable={false} style={styles.profileCardContainer}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.profileImageWrapper}
               onPress={() => setShowProfileModal(true)}
             >
@@ -463,6 +491,7 @@ export default function OwnerProfile({ navigation }) {
             </TouchableOpacity>
             <View style={styles.nameContainer}>
               <Text style={styles.profileName}>{editableOwner.name}</Text>
+              <Ionicons name="chevron-down" size={16} color="#5B21B6" style={{ marginLeft: 4, marginTop: 2 }} />
             </View>
             <Text style={styles.profileRole}>{editableOwner.role}</Text>
           </View>
@@ -472,10 +501,7 @@ export default function OwnerProfile({ navigation }) {
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{t("financial_summary") || "Financial Overview"}</Text>
-            <TouchableOpacity style={styles.viewReportBtn} onPress={() => navigation.navigate('OwnerPaymentHistory')}>
-              <Text style={styles.viewReportText}>{t("history") || "History"}</Text>
-              <Ionicons name="chevron-forward" size={16} color="#7A3FC4" />
-            </TouchableOpacity>
+
           </View>
           <View style={styles.financeRow}>
             <FinanceCard
@@ -500,33 +526,33 @@ export default function OwnerProfile({ navigation }) {
               colors={netProfit >= 0 ? ["#ECFDF5", "#D1FAE5"] : ["#FFF1F2", "#FFE4E6"]}
               style={styles.profitCard}
             >
-            <View style={styles.profitContent}>
-              <View>
-                <Text style={[styles.profitLabel, { color: netProfit >= 0 ? "#065F46" : "#991B1B" }]}>
-                  {t("net_profit") || "Net Profit"}
-                </Text>
-                <Text style={[styles.profitValue, { color: netProfit >= 0 ? "#059669" : "#DC2626" }]}>
-                  ₹{formatNumber(Math.abs(netProfit))}
-                </Text>
-                <View style={styles.profitGrowthRow}>
-                  <Ionicons 
-                    name={netProfit >= 0 ? "arrow-up-circle" : "arrow-down-circle"} 
-                    size={16} 
-                    color={netProfit >= 0 ? "#059669" : "#DC2626"} 
-                  />
-                  <Text style={[styles.profitGrowthText, { color: netProfit >= 0 ? "#059669" : "#DC2626" }]}>
-                    {netProfit >= 0 ? t("profitable") || "Active Balance" : t("loss") || "Loss"}
+              <View style={styles.profitContent}>
+                <View>
+                  <Text style={[styles.profitLabel, { color: netProfit >= 0 ? "#065F46" : "#991B1B" }]}>
+                    {t("net_profit") || "Net Profit"}
                   </Text>
+                  <Text style={[styles.profitValue, { color: netProfit >= 0 ? "#059669" : "#DC2626" }]}>
+                    ₹{formatNumber(Math.abs(netProfit))}
+                  </Text>
+                  <View style={styles.profitGrowthRow}>
+                    <Ionicons
+                      name={netProfit >= 0 ? "arrow-up-circle" : "arrow-down-circle"}
+                      size={16}
+                      color={netProfit >= 0 ? "#059669" : "#DC2626"}
+                    />
+                    <Text style={[styles.profitGrowthText, { color: netProfit >= 0 ? "#059669" : "#DC2626" }]}>
+                      {netProfit >= 0 ? t("profitable") || "Active Balance" : t("loss") || "Loss"}
+                    </Text>
+                  </View>
+                </View>
+                <View style={[styles.profitIconContainer, { backgroundColor: netProfit >= 0 ? "rgba(5, 150, 105, 0.1)" : "rgba(220, 38, 38, 0.1)" }]}>
+                  <Ionicons
+                    name={netProfit >= 0 ? "cash-outline" : "trending-down-outline"}
+                    size={40}
+                    color={netProfit >= 0 ? "#059669" : "#DC2626"}
+                  />
                 </View>
               </View>
-              <View style={[styles.profitIconContainer, { backgroundColor: netProfit >= 0 ? "rgba(5, 150, 105, 0.1)" : "rgba(220, 38, 38, 0.1)" }]}>
-                <Ionicons 
-                  name={netProfit >= 0 ? "cash-outline" : "trending-down-outline"} 
-                  size={40} 
-                  color={netProfit >= 0 ? "#059669" : "#DC2626"} 
-                />
-              </View>
-            </View>
             </LinearGradient>
           </View>
         </View>
@@ -559,40 +585,23 @@ export default function OwnerProfile({ navigation }) {
           </View>
         </View>
 
-        {/* Recent Expenses - Stack Behavior */}
-        {expenses.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>{t("recent_expenses") || "Recent Expenses"}</Text>
-              <TouchableOpacity onPress={() => setShowAllExpenses(!showAllExpenses)}>
-                <Text style={styles.viewReportText}>{showAllExpenses ? t("show_less") || "Show Less" : t("see_more") || "See More"}</Text>
-              </TouchableOpacity>
+        {/* Add Account Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>{t("manage_accounts") || "Manage Accounts"}</Text>
+          <TouchableOpacity
+            style={[styles.expensesCard, { flexDirection: 'row', alignItems: 'center', padding: 16, marginTop: 10, shadowColor: '#7C3AED' }]}
+            onPress={() => navigation.navigate('OwnerLoginScreen')}
+          >
+            <View style={[styles.expenseIconBox, { backgroundColor: '#F5F3FF' }]}>
+              <Ionicons name="person-add-outline" size={24} color="#7C3AED" />
             </View>
-            <View style={styles.expensesCard}>
-              {expenses.slice(0, showAllExpenses ? 10 : 3).map((exp, index) => (
-                <View 
-                  key={exp.id} 
-                  style={[
-                    styles.expenseItem, 
-                    index === (showAllExpenses ? Math.min(expenses.length, 10) : 3) - 1 && { borderBottomWidth: 0 },
-                    index > 0 && { marginTop: -10 } 
-                  ]}
-                >
-                  <View style={styles.expenseLeft}>
-                    <View style={[styles.expenseIconBox, { backgroundColor: '#FEE2E2', shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 5, elevation: 2 }]}>
-                      <Ionicons name="receipt-outline" size={20} color="#EF4444" />
-                    </View>
-                    <View>
-                      <Text style={styles.expenseCategory}>{t(exp.category) || exp.category}</Text>
-                      <Text style={styles.expenseDate}>{exp.date}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.expenseAmount}>- ₹{Number(exp.amount).toLocaleString()}</Text>
-                </View>
-              ))}
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#1F2937' }}>{t("add_another_account") || "Add Another Account"}</Text>
+              <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 2 }}>{t("login_with_different") || "Login with a different account"}</Text>
             </View>
-          </View>
-        )}
+            <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
+          </TouchableOpacity>
+        </View>
 
         {/* Account Settings */}
         <View style={styles.section}>
@@ -605,17 +614,13 @@ export default function OwnerProfile({ navigation }) {
               onPress={() => navigation.navigate('OwnerPaymentHistory')}
             />
             <SettingsRow
-              icon="language-outline"
+              icon="globe-outline"
               label={t("languages") || "Languages"}
               color="#10B981"
               onPress={() => setShowLangModal(true)}
             />
-            <SettingsRow
-              icon="notifications-outline"
-              label={t("notifications") || "Notifications"}
-              color="#F59E0B"
-              onPress={() => navigation.navigate('NotificationSettings')}
-            />
+
+
             <SettingsRow
               icon="log-out-outline"
               label={t("logout") || "Logout"}
@@ -625,7 +630,7 @@ export default function OwnerProfile({ navigation }) {
             />
           </View>
         </View>
-       
+
       </ScrollView>
 
       {/* Profile Settings Modal */}
@@ -635,9 +640,9 @@ export default function OwnerProfile({ navigation }) {
         animationType="slide"
         onRequestClose={() => setShowProfileModal(false)}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
           onPress={() => setShowProfileModal(false)}
         >
           <View style={styles.modalContent}>
@@ -648,8 +653,8 @@ export default function OwnerProfile({ navigation }) {
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 takePhoto();
@@ -661,8 +666,8 @@ export default function OwnerProfile({ navigation }) {
               <Text style={styles.optionLabel}>{t("take_photo") || "Take Photo"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 pickImage();
@@ -674,8 +679,8 @@ export default function OwnerProfile({ navigation }) {
               <Text style={styles.optionLabel}>{t("choose_gallery") || "Choose from Gallery"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 navigation.navigate('OwnerEditProfile');
@@ -687,8 +692,8 @@ export default function OwnerProfile({ navigation }) {
               <Text style={styles.optionLabel}>{t("edit_profile_details") || "Edit Profile Details"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalCancelBtn} 
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
               onPress={() => setShowProfileModal(false)}
             >
               <Text style={styles.modalCancelText}>{t("cancel") || "Cancel"}</Text>
@@ -704,9 +709,9 @@ export default function OwnerProfile({ navigation }) {
         animationType="slide"
         onRequestClose={() => setShowLangModal(false)}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
           onPress={() => setShowLangModal(false)}
         >
           <View style={styles.modalContent}>
@@ -735,7 +740,7 @@ export default function OwnerProfile({ navigation }) {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[
-                      styles.optionLabel, 
+                      styles.optionLabel,
                       language === item.id && { color: '#7A3FC4' }
                     ]}>
                       {item.name}
@@ -749,8 +754,8 @@ export default function OwnerProfile({ navigation }) {
               ))}
             </ScrollView>
 
-            <TouchableOpacity 
-              style={styles.modalCancelBtn} 
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
               onPress={() => setShowLangModal(false)}
             >
               <Text style={styles.modalCancelText}>{t("cancel") || "Cancel"}</Text>
@@ -759,9 +764,12 @@ export default function OwnerProfile({ navigation }) {
         </TouchableOpacity>
       </Modal>
 
-      {/* Absolute Coin Animation Layer */}
+      {/* Absolute Coin Animation Layer - follows scroll */}
       {coords && !animationFinished && (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <View
+          style={[StyleSheet.absoluteFill, { top: -scrollOffset }]}
+          pointerEvents="none"
+        >
           {coinsAnim.map((coin, index) => {
             const isNote = index % 2 !== 0;
 
@@ -825,7 +833,7 @@ export default function OwnerProfile({ navigation }) {
                         borderWidth: 0.5,
                         borderColor: 'rgba(255, 255, 255, 0.3)'
                       }} />
-                      
+
                       {/* Note value */}
                       <Text style={{
                         color: '#FFF',

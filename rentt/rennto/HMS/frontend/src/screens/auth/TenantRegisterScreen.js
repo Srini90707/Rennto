@@ -17,33 +17,35 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-
+ 
 import COLORS from "@/src/theme/colors";
-
+ 
 const WHITE = COLORS.WHITE;
 const NAVY = COLORS.PRIMARY;
-
+ 
 export default function TenantRegisterScreen({ navigation }) {
   const { t } = useLanguage();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(40)).current;
-
+ 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  
+ 
   const [showOTPField, setShowOTPField] = useState(false);
   const [otp, setOtp] = useState("");
+  const [sessionId, setSessionId] = useState("");
+  const [loading, setLoading] = useState(false);
   const [isPhoneVerified, setIsPhoneVerified] = useState(false);
-
+ 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-
+ 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
+ 
   const [errors, setErrors] = useState({});
-
+ 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(fadeAnim, {
@@ -59,87 +61,111 @@ export default function TenantRegisterScreen({ navigation }) {
       }),
     ]).start();
   }, [fadeAnim, slideAnim]);
-
+ 
   /* ---------------- HELPERS & VALIDATION ---------------- */
-
+ 
   const removeEmojis = (text) =>
     text.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "");
-
+ 
   const validateName = (name) => {
     const regex = /^[A-Za-z ]{3,30}$/;
     return regex.test(name) && name.trim().length >= 3;
   };
-
+ 
   const validatePhone = (phone) => /^[6-9][0-9]{9}$/.test(phone);
-
+ 
   const validateEmail = (email) => {
     const regex = /^[a-z0-9._%+-]+@gmail\.com$/;
     return regex.test(email) && !email.includes("..") && !email.startsWith(".") && !/\s/.test(email);
   };
-
+ 
   const validatePassword = (password) =>
     /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_+])[A-Za-z\d@$!%*?&#^()_+]{8,}$/.test(password);
-
+ 
   /* OTP LOGIC */
-  const handleGetOTP = async () => {
-    if (!validatePhone(phone)) {
-      setErrors((prev) => ({ ...prev, phone: "Enter valid 10-digit number to get OTP" }));
-      return;
+const handleGetOTP = async () => {
+  if (!validatePhone(phone)) {
+    setErrors((prev) => ({
+      ...prev,
+      phone: "Enter valid 10-digit number",
+    }));
+    return;
+  }
+ 
+  try {
+    setLoading(true);
+ 
+    const apiKey = "67d53d99-52ac-11f1-9800-0200cd936042";
+ 
+    const response = await fetch(
+      `https://2factor.in/API/V1/${apiKey}/SMS/+91${phone}/AUTOGEN/Rennto_Login_OTP`
+    );
+ 
+    const data = await response.json();
+ 
+    console.log(data);
+ 
+    if (data.Status === "Success") {
+      setSessionId(data.Details);
+ 
+      setShowOTPField(true);
+ 
+      Alert.alert("Success", "OTP Sent Successfully");
+    } else {
+      Alert.alert("Error", data.Details);
     }
-    
-    setErrors((prev) => ({ ...prev, phone: "" }));
-    
-    try {
-      const response = await fetch(`${BASE_URL}/api/send-otp/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ mobile: phone }),
-      });
-      const data = await response.json();
-      
-      if (response.ok) {
-        setShowOTPField(true);
-        Alert.alert("OTP Sent", "An OTP has been sent to your mobile number.");
-      } else {
-        Alert.alert("Error", data.error || "Failed to send OTP. Please try again.");
-      }
-    } catch (error) {
-      console.error("OTP Send Error:", error);
-      Alert.alert("Error", "Server not reachable. Please check your connection.");
+  } catch (error) {
+    console.log(error);
+ 
+    Alert.alert("Error", "Failed To Send OTP");
+  } finally {
+    setLoading(false);
+  }
+};
+ 
+const handleVerifyOTP = async () => {
+  if (!otp.trim()) {
+    setErrors((prev) => ({
+      ...prev,
+      otp: "Enter OTP",
+    }));
+    return;
+  }
+ 
+  try {
+    setLoading(true);
+ 
+    const apiKey = "67d53d99-52ac-11f1-9800-0200cd936042";
+ 
+    const response = await fetch(
+      `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY/${sessionId}/${otp}`
+    );
+ 
+    const data = await response.json();
+ 
+    console.log(data);
+ 
+    if (data.Status === "Success") {
+      setIsPhoneVerified(true);
+ 
+      setShowOTPField(false);
+ 
+      Alert.alert("Success", "Mobile Verified");
+    } else {
+      setErrors((prev) => ({
+        ...prev,
+        otp: "Invalid OTP",
+      }));
     }
-  };
-
-  const handleVerifyOTP = async () => {
-    if (!otp.trim()) {
-      setErrors((prev) => ({ ...prev, otp: "Please enter the OTP" }));
-      return;
-    }
-
-    try {
-      const response = await fetch(`${BASE_URL}/api/verify-otp/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ mobile: phone, otp: otp }),
-      });
-      const data = await response.json();
-
-      if (response.ok) {
-        setIsPhoneVerified(true);
-        setShowOTPField(false);
-        setErrors((prev) => ({ ...prev, otp: "" }));
-      } else {
-        setErrors((prev) => ({ ...prev, otp: data.error || "Invalid OTP. Please try again." }));
-      }
-    } catch (error) {
-      console.error("OTP Verify Error:", error);
-      Alert.alert("Error", "Server not reachable. Please check your connection.");
-    }
-  };
-
+  } catch (error) {
+    console.log(error);
+ 
+    Alert.alert("Error", "OTP Verification Failed");
+  } finally {
+    setLoading(false);
+  }
+};
+ 
   /* SUBMIT HANDLER */
   const handleRegister = async () => {
     let e = {};
@@ -149,22 +175,22 @@ export default function TenantRegisterScreen({ navigation }) {
     if (!isPhoneVerified) e.phone = "Mobile number must be verified";
     if (!validatePassword(password)) e.password = t("password_format_error") || "Password must contain uppercase, lowercase, number & special character";
     if (password !== confirmPassword) e.confirmPassword = t("password_mismatch") || "Passwords do not match";
-
+ 
     setErrors(e);
     if (Object.keys(e).length > 0) return;
-
+ 
     try {
       const formData = new FormData();
       formData.append("name", name);
       formData.append("email", email);
       formData.append("phone", phone);
       formData.append("password", password);
-
+ 
       const response = await fetch(`${BASE_URL}/api/tenent/`, {
         method: "POST",
         body: formData,
       });
-
+ 
       const responseText = await response.text();
       let data;
       try {
@@ -172,7 +198,7 @@ export default function TenantRegisterScreen({ navigation }) {
       } catch (e) {
         data = { message: responseText };
       }
-
+ 
       if (response.status === 201 || response.status === 200) {
         Alert.alert(t("success") || "Success", t("registration_success") || "Registration Successful!");
         navigation.navigate("TenantLoginScreen");
@@ -185,14 +211,14 @@ export default function TenantRegisterScreen({ navigation }) {
       Alert.alert(t("error") || "Error", t("server_error") || "Server not reachable. Please check your connection.");
     }
   };
-
+ 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
       <LinearGradient colors={[WHITE, WHITE]} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.outerContainer} keyboardShouldPersistTaps="handled">
           <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
             <Text style={styles.title}>{t("register_title") || "Create Account"}</Text>
-
+ 
             {/* NAME */}
             <View style={styles.inputWrapper}>
               <Ionicons name="person-outline" size={20} color={NAVY} />
@@ -209,7 +235,7 @@ export default function TenantRegisterScreen({ navigation }) {
               />
             </View>
             {errors.name && <Text style={styles.error}>{errors.name}</Text>}
-
+ 
             {/* EMAIL */}
             <View style={styles.inputWrapper}>
               <Ionicons name="mail-outline" size={20} color={NAVY} />
@@ -226,7 +252,7 @@ export default function TenantRegisterScreen({ navigation }) {
               />
             </View>
             {errors.email && <Text style={styles.error}>{errors.email}</Text>}
-
+ 
             {/* PHONE */}
             <View style={styles.inputWrapper}>
               <Ionicons name="call-outline" size={20} color={NAVY} />
@@ -257,7 +283,7 @@ export default function TenantRegisterScreen({ navigation }) {
               )}
             </View>
             {errors.phone && <Text style={styles.error}>{errors.phone}</Text>}
-
+ 
             {/* OTP INPUT */}
             {showOTPField && !isPhoneVerified && (
               <View>
@@ -278,8 +304,8 @@ export default function TenantRegisterScreen({ navigation }) {
                 {errors.otp && <Text style={styles.error}>{errors.otp}</Text>}
               </View>
             )}
-
-
+ 
+ 
             {/* PASSWORD */}
             <View style={styles.inputWrapper}>
               <Ionicons name="lock-closed-outline" size={20} color={NAVY} />
@@ -299,7 +325,7 @@ export default function TenantRegisterScreen({ navigation }) {
               </TouchableOpacity>
             </View>
             {errors.password && <Text style={styles.error}>{errors.password}</Text>}
-
+ 
             {/* CONFIRM PASSWORD */}
             <View style={styles.inputWrapper}>
               <Ionicons name="lock-closed-outline" size={20} color={NAVY} />
@@ -319,7 +345,7 @@ export default function TenantRegisterScreen({ navigation }) {
               </TouchableOpacity>
             </View>
             {errors.confirmPassword && <Text style={styles.error}>{errors.confirmPassword}</Text>}
-
+ 
             <TouchableOpacity onPress={handleRegister}>
               <LinearGradient colors={[NAVY, COLORS.PRIMARY_LIGHT]} style={styles.button}>
                 <Text style={styles.buttonText}>{t("register_title") || "Register"}</Text>
@@ -331,7 +357,7 @@ export default function TenantRegisterScreen({ navigation }) {
     </KeyboardAvoidingView>
   );
 }
-
+ 
 const styles = StyleSheet.create({
   outerContainer: { flexGrow: 1, justifyContent: "center", padding: 20 },
   card: { backgroundColor: WHITE, borderRadius: 30, padding: 25, elevation: 15 },
@@ -344,3 +370,4 @@ const styles = StyleSheet.create({
   buttonText: { color: WHITE, fontSize: 17, fontWeight: "bold" },
   error: { color: "red", fontSize: 12, marginLeft: 8 },
 });
+ 

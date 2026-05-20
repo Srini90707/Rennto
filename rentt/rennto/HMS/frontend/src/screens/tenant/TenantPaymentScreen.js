@@ -15,11 +15,13 @@ import {
   StatusBar,
   Platform,
   RefreshControl,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import QRCode from 'react-native-qrcode-svg';
@@ -30,6 +32,25 @@ const { width } = Dimensions.get('window');
 
 const TenantPaymentScreen = () => {
   const { t } = useLanguage();
+
+  const upiProviders = [
+    {
+      name: 'PhonePe',
+      logo: 'https://uxwing.com/wp-content/themes/uxwing/download/brands-and-social-media/phonepe-icon.svg',
+      bgColor: '#F3E8FF'
+    },
+    {
+      name: 'GPay',
+      logo: 'https://cdn-icons-png.flaticon.com/512/6124/6124998.png',
+      bgColor: '#DBEAFE'
+    },
+    {
+      name: 'Paytm',
+      logo: 'https://cdn-icons-png.flaticon.com/512/825/825454.png',
+      bgColor: '#E0F2FE'
+    },
+  ];
+
   // State
   const [loading, setLoading] = useState(true);
   const [paymentData, setPaymentData] = useState(null);
@@ -41,6 +62,11 @@ const TenantPaymentScreen = () => {
   const [fileSize, setFileSize] = useState('');
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+    const [cashDescription, setCashDescription] = useState('');
+    const [screenshotDescription, setScreenshotDescription] = useState('');
+    const [copying, setCopying] = useState(false);
+    const [ownerIssue, setOwnerIssue] = useState(null);
+    const [issueModalVisible, setIssueModalVisible] = useState(false);
 
   // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -134,6 +160,17 @@ const TenantPaymentScreen = () => {
         dueDate: data?.dueDate || null,
       });
 
+      // OWNER ISSUE DETECTION
+      if (data?.ownerIssue) {
+        setOwnerIssue(data.ownerIssue);
+        // Only show popup automatically if it hasn't been acknowledged in this session
+        const ackIssueKey = `ack_issue_${email}_${data.ownerIssue.id || 'issue'}`;
+        const issueAcknowledged = await AsyncStorage.getItem(ackIssueKey);
+        if (!issueAcknowledged && !isBackground) {
+          setIssueModalVisible(true);
+        }
+      }
+
       // SUCCESS POPUP LOGIC
       if (data?.lastPaymentStatus?.toUpperCase() === 'SUCCESS') {
         const email = await AsyncStorage.getItem('tenantEmail');
@@ -178,10 +215,10 @@ const TenantPaymentScreen = () => {
   const getReminderConfig = () => {
     if (!paymentData) return null;
     const dueDays = paymentData?.dueDays;
-    if (dueDays < 0) return { color: '#FEE2E2', borderColor: '#EF4444', icon: 'alert-circle', iconColor: '#EF4444', title: t('payment_overdue') || 'Payment Overdue', message: `${t('rent_overdue_by') || 'Your rent payment is overdue by'} ${Math.abs(dueDays)} ${t('days') || 'day(s)'}.` };
-    if (dueDays === 0) return { color: '#FEE2E2', borderColor: '#EF4444', icon: 'warning', iconColor: '#EF4444', title: t('payment_due_today') || 'Payment Due Today', message: t('complete_rent_today') || 'Please complete your rent payment today.' };
-    if (dueDays === 1) return { color: '#DBEAFE', borderColor: '#3B82F6', icon: 'notifications', iconColor: '#3B82F6', title: t('due_tomorrow') || 'Due Tomorrow', message: t('rent_due_tomorrow') || 'Friendly reminder: Your rent is due tomorrow.' };
-    if (dueDays > 1 && dueDays <= 3) return { color: '#FEF3C7', borderColor: '#F59E0B', icon: 'time', iconColor: '#F59E0B', title: t('upcoming_due_date') || 'Upcoming Due Date', message: `${t('rent_due_in') || 'Your rent is due in'} ${dueDays} ${t('days') || 'day(s)'}.` };
+    if (dueDays < 0) return { color: '#FEE2E2', borderColor: '#EF4444', icon: 'alert-circle', iconColor: '#EF4444', title: t('payment overdue') || 'Payment Overdue', message: `${t('rent overdue by') || 'Your rent payment is overdue by'} ${Math.abs(dueDays)} ${t('days') || 'day(s)'}.` };
+    if (dueDays === 0) return { color: '#FEE2E2', borderColor: '#EF4444', icon: 'warning', iconColor: '#EF4444', title: t('payment due today') || 'Payment Due Today', message: t('complete rent today') || 'Please complete your rent payment today.' };
+    if (dueDays === 1) return { color: '#DBEAFE', borderColor: '#3B82F6', icon: 'notifications', iconColor: '#3B82F6', title: t('due tomorrow') || 'Due Tomorrow', message: t('rent due tomorrow') || 'Friendly reminder: Your rent is due tomorrow.' };
+    if (dueDays > 1 && dueDays <= 3) return { color: '#FEF3C7', borderColor: '#F59E0B', icon: 'time', iconColor: '#F59E0B', title: t('upcoming due date') || 'Upcoming Due Date', message: `${t('rent due in') || 'Your rent is due in'} ${dueDays} ${t('days') || 'day(s)'}.` };
     return null;
   };
 
@@ -196,7 +233,7 @@ const TenantPaymentScreen = () => {
       // This ensures we have a record to attach the screenshot to later
       await axios.post(`${BASE_URL}/api/create-payment/`, {
         tenant_email: await AsyncStorage.getItem('tenantEmail'),
-        tenant_name: paymentData.tenantName,
+        // tenant_name: paymentData.tenantName,
         owner_email: paymentData.ownerEmail,
         owner_name: paymentData.ownerName,
         property_name: paymentData.propertyName,
@@ -225,40 +262,53 @@ const TenantPaymentScreen = () => {
   };
 
   const handleCashPayment = async () => {
-    Alert.alert(
-      t('confirm_cash_payment') || 'Confirm Cash Payment',
-      t('handed_over_cash') || 'Have you handed over the cash to the owner?',
-      [
-        { text: t('no') || 'No', style: 'cancel' },
-        { 
-          text: t('yes_confirm') || 'Yes, Confirm', 
-          onPress: async () => {
-            try {
-              setLoading(true);
-              const email = await AsyncStorage.getItem('tenantEmail');
-              await axios.post(`${BASE_URL}/api/cash-payment/`, {
-                email: email,
-                amount: paymentData.rent,
-                propertyName: paymentData.propertyName
-              });
-              
-              await axios.post(`${BASE_URL}/api/send-owner-notification/`, {
-                ownerEmail: paymentData.ownerEmail,
-                title: 'Cash Payment Received',
-                message: `${paymentData.tenantName} paid rent via cash. Please verify.`,
-              });
+    if (!cashDescription.trim()) {
+      Alert.alert(t('error') || 'Error', t('please_enter_description') || 'Please enter a description for the owner.');
+      return;
+    }
 
-              Alert.alert(t('success') || 'Success', t('payment_confirmation_sent') || 'Payment confirmation sent to owner.');
-              fetchPaymentDetails();
-            } catch (error) {
-              Alert.alert(t('error') || 'Error', t('failed_cash_payment') || 'Failed to update cash payment.');
-            } finally {
-              setLoading(false);
-            }
-          }
-        }
-      ]
-    );
+    if (!paymentData?.ownerEmail) {
+      Alert.alert(t('error') || 'Error', t('owner_email_not_found') || 'Owner contact info not found. Please refresh.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const email = await AsyncStorage.getItem('tenantEmail');
+      
+      // 1. Update payment status in database
+      await axios.post(`${BASE_URL}/api/cash-payment/`, {
+        email: email,
+        amount: paymentData.rent,
+        propertyName: paymentData.propertyName,
+        description: cashDescription
+      });
+      
+      // 2. Send instant notification to owner
+      await axios.post(`${BASE_URL}/api/send-owner-notification/`, {
+        ownerEmail: paymentData.ownerEmail,
+        title: t('cash_payment_reported') || 'Cash Payment Reported',
+        message: `${paymentData.tenantName} ${t('paid_cash_of') || "reported cash payment of"} ₹${paymentData.rent}. ${t('note') || "Note"}: ${cashDescription}`,
+      });
+
+      Alert.alert(
+        t('success') || 'Success', 
+        t('cash_payment_sent_msg') || 'Your message and payment report have been sent to the owner successfully!'
+      );
+      setCashDescription('');
+      fetchPaymentDetails();
+    } catch (error) {
+      console.log("CASH ERROR:", error.response?.data || error.message);
+      Alert.alert(t('error') || 'Error', t('failed_cash_payment') || 'Failed to send report to owner. Please check your internet.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const copyToClipboard = async (text) => {
+    await Clipboard.setStringAsync(text);
+    setCopying(true);
+    setTimeout(() => setCopying(false), 2000);
   };
 
   const pickImage = async () => {
@@ -285,6 +335,12 @@ const TenantPaymentScreen = () => {
       Alert.alert(t('error') || 'Error', t('upload_screenshot_first') || 'Please upload a screenshot first.');
       return;
     }
+
+    if (!paymentData?.ownerEmail) {
+      Alert.alert(t('error') || 'Error', t('owner_email_not_found') || 'Owner contact info not found. Please refresh.');
+      return;
+    }
+
     try {
       setUploading(true);
       const formData = new FormData();
@@ -297,16 +353,30 @@ const TenantPaymentScreen = () => {
       formData.append('email', email);
       if (paymentData?.rent) formData.append('amount', paymentData.rent);
       if (paymentData?.txnRef) formData.append('txn_ref', paymentData.txnRef);
+      if (screenshotDescription.trim()) formData.append('description', screenshotDescription);
 
+      // 1. Upload the screenshot
       await axios.post(`${BASE_URL}/api/upload-payment-screenshot/`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      Alert.alert(t('success') || 'Success', t('screenshot_uploaded_success') || 'Payment screenshot uploaded successfully!');
+      // 2. Send instant notification to owner with the description
+      await axios.post(`${BASE_URL}/api/send-owner-notification/`, {
+        ownerEmail: paymentData.ownerEmail,
+        title: t('payment_proof_uploaded') || 'Payment Proof Uploaded',
+        message: `${paymentData.tenantName} ${t('uploaded_proof_msg') || "uploaded proof for"} ₹${paymentData.rent}. ${screenshotDescription ? (t('note') || "Note") + ": " + screenshotDescription : ""}`,
+      });
+
+      Alert.alert(
+        t('success') || 'Success', 
+        t('screenshot_uploaded_success') || 'Your payment proof and message have been sent to the owner successfully!'
+      );
       setPaymentProof(null);
+      setScreenshotDescription('');
       fetchPaymentDetails();
     } catch (error) {
-      Alert.alert(t('error') || 'Error', t('failed_upload_screenshot') || 'Failed to upload screenshot.');
+      console.log("UPLOAD ERROR:", error.response?.data || error.message);
+      Alert.alert(t('error') || 'Error', t('failed_upload_screenshot') || 'Failed to send payment proof. Please check your internet.');
     } finally {
       setUploading(false);
     }
@@ -322,6 +392,17 @@ const TenantPaymentScreen = () => {
       return dueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     } catch (error) {
       return t('no_due_date') || "No Due Date";
+    }
+  };
+
+  const handleAcknowledgeIssue = async () => {
+    try {
+      const email = await AsyncStorage.getItem('tenantEmail');
+      const ackIssueKey = `ack_issue_${email}_${ownerIssue?.id || 'issue'}`;
+      await AsyncStorage.setItem(ackIssueKey, 'true');
+      setIssueModalVisible(false);
+    } catch (error) {
+      setIssueModalVisible(false);
     }
   };
 
@@ -351,8 +432,8 @@ const TenantPaymentScreen = () => {
     if (paymentData.status === 'Verifying') {
       return { 
         enabled: false, 
-        message: t('payment_verifying_msg') || "Payment is being verified", 
-        subMessage: t('wait_owner_confirms') || "Please wait while the owner confirms your payment." 
+        message: t('payment verifying msg') || "Payment is being verified", 
+        subMessage: t('wait owner confirms') || "Please wait while the owner confirms your payment." 
       };
     }
 
@@ -363,15 +444,15 @@ const TenantPaymentScreen = () => {
       openDate.setDate(openDate.getDate() + (dueDays - 7));
       return { 
         enabled: false, 
-        message: t('rent_due_msg') || "This month rent is due", 
-        subMessage: `${t('payment_open_on') || 'Payment will open on'} ${openDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` 
+        message: t('rent due msg') || "This month rent is due", 
+        subMessage: `${t('payment open on') || 'Payment will open on'} ${openDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` 
       };
     }
 
     return { 
       enabled: true, 
-      message: t('rent_due_msg') || "This month rent is due", 
-      subMessage: `${t('complete_payment_by') || 'Please complete payment by'} ${getNextDueDate()}` 
+      message: t('rent duemsg') || "This month rent is due", 
+      subMessage: `${t('complete payment by') || 'Please complete payment by'} ${getNextDueDate()}` 
     };
   };
 
@@ -409,14 +490,36 @@ const TenantPaymentScreen = () => {
                 <Ionicons name="business" size={14} color="#FFF" />
                 <Text style={styles.propertyBadgeText}>{paymentData?.propertyName || 'Property'}</Text>
               </View>
-              <TouchableOpacity style={styles.scanBtn} onPress={() => setQrModalVisible(true)}>
-                <Ionicons name="qr-code-outline" size={24} color="#FFF" />
-              </TouchableOpacity>
+              <View style={styles.headerActions}>
+                {ownerIssue && (
+                  <TouchableOpacity 
+                    style={[styles.scanBtn, { marginRight: 10, backgroundColor: '#EF4444' }]} 
+                    onPress={() => setIssueModalVisible(true)}
+                  >
+                    <Ionicons name="alert-circle" size={24} color="#FFF" />
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity style={styles.scanBtn} onPress={() => setQrModalVisible(true)}>
+                  <Ionicons name="qr-code-outline" size={24} color="#FFF" />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.tenantSection}>
-              <Text style={styles.tenantName}>{paymentData?.tenantName || 'Tenant Name'}</Text>
-              <Text style={styles.ownerText}>Owner: {paymentData?.ownerName || 'Owner'}</Text>
+              {/* <Text style={styles.tenantName}>{paymentData?.tenantName || 'Tenant Name'}</Text> */}
+              <View style={styles.ownerContactRow}>
+                <Text style={styles.ownerText}>Owner: {paymentData?.ownerName || 'Owner'}</Text>
+                {paymentData?.ownerPhone && (
+                  <TouchableOpacity 
+                    style={styles.copyPhoneBtn}
+                    onPress={() => copyToClipboard(paymentData.ownerPhone)}
+                  >
+                    <Ionicons name="call-outline" size={14} color="#FFF" />
+                    <Text style={styles.copyPhoneText}>{paymentData.ownerPhone}</Text>
+                    <Ionicons name="copy-outline" size={12} color="#FFF" style={{ marginLeft: 4 }} />
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
 
             <View style={styles.rentSection}>
@@ -499,23 +602,53 @@ const TenantPaymentScreen = () => {
             </View>
           ) : activeTab === 'upi' ? (
             <>
-              <Text style={styles.sectionLabel}>Pay using any UPI App</Text>
+              <View style={styles.upiCopyRow}>
+                <View style={styles.upiIdInfo}>
+                  <Text style={styles.upiIdLabelTab}>{t("upi id") || "UPI ID"}</Text>
+                  <Text style={styles.upiIdValueTab}>{paymentData?.upiId || 'No UPI ID'}</Text>
+                </View>
+                <TouchableOpacity 
+                  style={[styles.copyIconBtn, copying && styles.copyIconBtnActive]} 
+                  onPress={() => copyToClipboard(paymentData?.upiId)}
+                >
+                  <Ionicons name={copying ? "checkmark" : "copy-outline"} size={20} color={copying ? "#FFF" : "#4F46E5"} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.sectionLabel}>{t("pay using upi app") || "Pay using any UPI App"}</Text>
               <View style={styles.upiGrid}>
-                {[
-                  { name: 'PhonePe', icon: 'logo-pwa', color: '#6739B7', bgColor: '#F3E8FF' },
-                  { name: 'GPay', icon: 'logo-google', color: '#4285F4', bgColor: '#DBEAFE' },
-                  { name: 'Paytm', icon: 'wallet', color: '#00BAF2', bgColor: '#E0F2FE' },
-                ].map((app) => (
-                  <TouchableOpacity key={app.name} style={styles.upiItem} onPress={() => handleUPIPayment(app.name)}>
-                    <View style={[styles.upiIconBox, { backgroundColor: app.bgColor }]}>
-                      <Ionicons name={app.icon} size={32} color={app.color} />
+                {upiProviders.map((app) => (
+                  <TouchableOpacity 
+                    key={app.name} 
+                    style={styles.upiItem} 
+                    onPress={() => handleUPIPayment(app.name)}
+                  >
+                    <View style={[styles.upiIconBox, { backgroundColor: app.bgColor, borderColor: app.name === 'Paytm' ? '#F1F5F9' : '#4F46E5' }]}>
+                      <Image 
+                        source={{ uri: app.logo }} 
+                        style={styles.upiLogo} 
+                        resizeMode="contain"
+                      />
                     </View>
-                    <Text style={styles.upiName}>{app.name}</Text>
+                    <Text style={[styles.upiName, (app.name === 'PhonePe' || app.name === 'GPay') && { color: '#4F46E5' }]}>
+                      {app.name}
+                    </Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
-              <Text style={[styles.sectionLabel, { marginTop: 24 }]}>Upload Payment Screenshot</Text>
+              <Text style={[styles.sectionLabel, { marginTop: 24 }]}>{t("upload payment screenshot") || "Upload Payment Screenshot"}</Text>
+              
+              <View style={styles.digitalInputWrapper}>
+                <TextInput
+                  style={styles.digitalNoteInput}
+                  placeholder={t("add note") || "Add a note..."}
+                  placeholderTextColor="#94A3B8"
+                  value={screenshotDescription}
+                  onChangeText={setScreenshotDescription}
+                />
+              </View>
+
               <TouchableOpacity style={styles.uploadArea} onPress={pickImage}>
                 <View style={styles.uploadIconCircle}>
                   <Ionicons name="cloud-upload-outline" size={24} color="#4F46E5" />
@@ -553,23 +686,49 @@ const TenantPaymentScreen = () => {
               </TouchableOpacity>
             </>
           ) : (
-            <View style={styles.cashContent}>
-              <View style={styles.cashIllustration}>
-                <Ionicons name="wallet" size={80} color="#22C55E" />
-                <View style={styles.checkBadge}>
-                  <Ionicons name="checkmark" size={16} color="#FFF" />
+            <View style={styles.cashContentPremium}>
+              <View style={styles.cashHeaderPremium}>
+                <View style={styles.cashIconCirclePremium}>
+                  <MaterialCommunityIcons name="cash-check" size={40} color="#22C55E" />
+                </View>
+                <View>
+                  <Text style={styles.cashTitlePremium}>{t("i have paid cash") || "I Have Paid Cash"}</Text>
+                  <Text style={styles.cashSubtitlePremium}>{t("report to owner") || "Report your cash payment to the owner"}</Text>
                 </View>
               </View>
-              <View style={styles.cashTextContainer}>
-                <Text style={styles.cashTitle}>Cash Payment</Text>
-                <Text style={styles.cashDesc}>
-                  If you have paid the amount in cash to the owner, please confirm below.
-                </Text>
-                <TouchableOpacity style={styles.confirmCashBtn} onPress={handleCashPayment}>
-                  <Ionicons name="checkmark-circle-outline" size={20} color="#FFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.confirmCashText}>I Have Paid Cash</Text>
-                </TouchableOpacity>
+
+              <View style={styles.cashInputWrapper}>
+                <Text style={styles.inputLabelCompact}>{t("add payment note") || "Add Note"}</Text>
+                <TextInput
+                  style={styles.cashNoteInput}
+                  placeholder={t("cash note placeholder") || "e.g. Paid in person..."}
+                  placeholderTextColor="#94A3B8"
+                  value={cashDescription}
+                  onChangeText={setCashDescription}
+                  multiline
+                  numberOfLines={3}
+                />
               </View>
+
+              <TouchableOpacity 
+                style={styles.cashSendBtn} 
+                onPress={handleCashPayment}
+                disabled={loading}
+              >
+                <LinearGradient
+                  colors={['#22C55E', '#16A34A']}
+                  style={styles.cashSendGradient}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#FFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="send" size={18} color="#FFF" />
+                      <Text style={styles.cashSendBtnText}>{t("send to owner") || "Send to Owner"}</Text>
+                    </>
+                  )}
+                </LinearGradient>
+              </TouchableOpacity>
             </View>
           )}
         </View>
@@ -614,6 +773,35 @@ const TenantPaymentScreen = () => {
         </View>
       </Modal>
 
+      {/* Owner Issue Modal */}
+      <Modal visible={issueModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.issueModalContent}>
+            <LinearGradient
+              colors={['#EF4444', '#DC2626']}
+              style={styles.issueHeaderGradient}
+            >
+              <Ionicons name="alert-circle" size={48} color="#FFF" />
+              <Text style={styles.issueModalTitle}>{t("issue from owner") || "Issue from Owner"}</Text>
+            </LinearGradient>
+            
+            <View style={styles.issueBody}>
+              <Text style={styles.issueText}>{ownerIssue?.message || t("issue message") || "The owner has raised an issue regarding your payment or stay. Please check the details below."}</Text>
+              
+              {ownerIssue?.details && (
+                <View style={styles.issueDetailsBox}>
+                  <Text style={styles.issueDetailsText}>{ownerIssue.details}</Text>
+                </View>
+              )}
+
+              <TouchableOpacity style={styles.issueCloseBtn} onPress={handleAcknowledgeIssue}>
+                <Text style={styles.issueCloseBtnText}>{t("i understand") || "I Understand"}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* 4. Payment Success One-Time Modal */}
       <Modal visible={showSuccessModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -648,7 +836,20 @@ const styles = StyleSheet.create({
   scanBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255, 255, 255, 0.2)', justifyContent: 'center', alignItems: 'center' },
   tenantSection: { marginTop: 16 },
   tenantName: { fontSize: 22, fontWeight: 'bold', color: '#FFF' },
-  ownerText: { fontSize: 14, color: 'rgba(255, 255, 255, 0.8)', marginTop: 4 },
+  ownerContactRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6, flexWrap: 'wrap' },
+  ownerText: { fontSize: 14, color: 'rgba(255, 255, 255, 0.8)' },
+  copyPhoneBtn: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    backgroundColor: 'rgba(255, 255, 255, 0.2)', 
+    paddingHorizontal: 10, 
+    paddingVertical: 4, 
+    borderRadius: 12,
+    marginLeft: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.3)'
+  },
+  copyPhoneText: { color: '#FFF', fontSize: 13, fontWeight: '700', marginLeft: 4 },
   rentSection: { marginTop: 16 },
   rentLabel: { color: 'rgba(255, 255, 255, 0.7)', fontSize: 12, fontWeight: '600', textTransform: 'uppercase' },
   amountContainer: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 2 },
@@ -709,6 +910,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1E293B',
   },
+  upiLogo: {
+    width: 32,
+    height: 32,
+  },
+  phonePeIcon: {
+    backgroundColor: '#6739B7',
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  phonePeText: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
   uploadArea: { width: '100%', height: 140, borderRadius: 20, borderWidth: 1, borderColor: '#4F46E5', borderStyle: 'dashed', backgroundColor: '#F5F3FF', justifyContent: 'center', alignItems: 'center', padding: 16 },
   uploadIconCircle: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFF', justifyContent: 'center', alignItems: 'center', marginBottom: 10, shadowColor: '#4F46E5', shadowOpacity: 0.1, shadowRadius: 10 },
   uploadTitle: { fontSize: 15, fontWeight: 'bold', color: '#4F46E5' },
@@ -747,6 +965,35 @@ const styles = StyleSheet.create({
   successMessage: { fontSize: 16, color: '#64748B', textAlign: 'center', lineHeight: 24, marginBottom: 32 },
   successOkBtn: { width: '100%', backgroundColor: '#22C55E', paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
   successOkText: { color: '#FFF', fontSize: 18, fontWeight: '700' },
-});
+  cashContentPremium: { paddingVertical: 10 },
+  cashHeaderPremium: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+  cashIconCirclePremium: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#F0FDF4', justifyContent: 'center', alignItems: 'center', marginRight: 16 },
+  cashTitlePremium: { fontSize: 18, fontWeight: 'bold', color: '#1E293B' },
+  cashSubtitlePremium: { fontSize: 13, color: '#64748B', marginTop: 2 },
+  cashInputWrapper: { marginBottom: 20 },
+  inputLabelCompact: { fontSize: 13, fontWeight: '600', color: '#475569', marginBottom: 8 },
+  cashNoteInput: { backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, fontSize: 14, color: '#1E293B', borderWidth: 1, borderColor: '#E2E8F0', textAlignVertical: 'top', minHeight: 80 },
+  cashSendBtn: { borderRadius: 16, overflow: 'hidden' },
+  cashSendGradient: { flexDirection: 'row', height: 54, justifyContent: 'center', alignItems: 'center', gap: 8 },
+  cashSendBtnText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
+   upiCopyRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', padding: 16, borderRadius: 16, marginBottom: 20, borderWidth: 1, borderColor: '#E2E8F0', justifyContent: 'space-between' },
+   upiIdInfo: { flex: 1 },
+   upiIdLabelTab: { fontSize: 12, fontWeight: '700', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 },
+   upiIdValueTab: { fontSize: 16, fontWeight: 'bold', color: '#1E293B' },
+   copyIconBtn: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#FFF', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 5, elevation: 2 },
+   copyIconBtnActive: { backgroundColor: '#22C55E' },
+   digitalInputWrapper: { marginBottom: 16 },
+    digitalNoteInput: { backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, fontSize: 14, color: '#1E293B', borderWidth: 1, borderColor: '#E2E8F0', height: 48 },
+    headerActions: { flexDirection: 'row', alignItems: 'center' },
+    issueModalContent: { width: width * 0.85, backgroundColor: '#FFF', borderRadius: 32, overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 20 }, shadowOpacity: 0.2, shadowRadius: 24, elevation: 20 },
+    issueHeaderGradient: { padding: 32, alignItems: 'center', gap: 12 },
+    issueModalTitle: { fontSize: 22, fontWeight: 'bold', color: '#FFF' },
+    issueBody: { padding: 24 },
+    issueText: { fontSize: 16, color: '#1E293B', textAlign: 'center', lineHeight: 24, marginBottom: 20 },
+    issueDetailsBox: { backgroundColor: '#FEF2F2', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#FEE2E2', marginBottom: 24 },
+    issueDetailsText: { fontSize: 14, color: '#991B1B', lineHeight: 20 },
+    issueCloseBtn: { backgroundColor: '#EF4444', paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    issueCloseBtnText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
+  });
 
 export default TenantPaymentScreen;

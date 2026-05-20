@@ -56,100 +56,104 @@ export default function TenantProfile({ navigation }) {
   const [editPhone, setEditPhone] = useState("");
   const [saving, setSaving] = useState(false);
 
- const fetchTenantProfile = useCallback(async () => {
-  try {
-    const email = await AsyncStorage.getItem("tenantEmail");
+  const fetchTenantProfile = useCallback(async () => {
+    try {
+      const email = await AsyncStorage.getItem("tenantEmail");
 
-    if (!email) return;
+      if (!email) return;
 
-    const response = await fetch(
-      `${BASE_URL}/api/tenantdetails/${encodeURIComponent(email.trim())}/`
-    );
+      const response = await fetch(
+        `${BASE_URL}/api/tenantdetails/${encodeURIComponent(email.trim())}/`
+      );
 
-    const data = await response.json();
+      const data = await response.json();
 
-console.log("API DATA:", data);
+      console.log("API DATA:", data);
 
-if (response.ok) {
+      if (response.ok) {
 
-  const tenantInfo = {
-    name: data.name || "Tenant",
-    email: data.email || "N/A",
-    phone: data.phone || "N/A",
+        const tenantInfo = {
+          name: data.name || "Tenant",
+          email: data.email || "N/A",
+          phone: data.phone || "N/A",
 
-    apartment: data.property_type || "N/A",
-    room_number: data.room_number || "N/A",
-    floor_number: data.floor_number || "N/A",
+          apartment: data.property_name || "N/A",
 
-    location: data.location || "N/A",
+          room_number: data.room_number || "N/A",
+          floor_number: data.floor_number || "N/A",
 
-    role: "Verified Resident",
-  };
+          location: data.location || "N/A",
 
-  setTenantData(tenantInfo);
+          role: "Verified Resident",
+        };
 
-  setEditName(data.name || "");
-  setEditPhone(data.phone || "");
+        setTenantData(tenantInfo);
 
-  // IMAGE
-  if (data.identityImage) {
-    setProfileImage(data.identityImage);
-  }
-}
-  } catch (e) {
-    console.log("ERROR:", e);
-  } finally {
-    setLoading(false);
-  }
-}, []);
+        setEditName(data.name || "");
+        setEditPhone(data.phone || "");
+
+        // IMAGE
+        if (data.identityImage) {
+          console.log("IDENTITY IMAGE:", data.identityImage);
+          console.log("TYPE:", typeof data.identityImage);
+
+          setProfileImage(data.identityImage);
+        }
+      }
+    } catch (e) {
+      console.log("ERROR:", e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const handleUpdateProfile = async () => {
-  if (!editName.trim() || !editPhone.trim()) {
-    Alert.alert("Error", "Please fill all fields");
-    return;
-  }
+    if (!editName.trim() || !editPhone.trim()) {
+      Alert.alert("Error", "Please fill all fields");
+      return;
+    }
 
-  setSaving(true);
+    setSaving(true);
 
-  try {
-    const email = await AsyncStorage.getItem("tenantEmail");
+    try {
+      const email = await AsyncStorage.getItem("tenantEmail");
 
-    const response = await fetch(
-      `${BASE_URL}/api/tenant_profile_update/${encodeURIComponent(email.trim())}/`,
-      {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      const response = await fetch(
+        `${BASE_URL}/api/tenant_profile_update/${encodeURIComponent(email.trim())}/`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: editName,
+            phone: editPhone,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setTenantData((prev) => ({
+          ...prev,
           name: editName,
           phone: editPhone,
-        }),
+        }));
+
+        Alert.alert("Success", data.message);
+
+        setShowEditModal(false);
+      } else {
+        Alert.alert("Error", data.error || "Update failed");
       }
-    );
-
-    const data = await response.json();
-
-    if (response.ok) {
-      setTenantData((prev) => ({
-        ...prev,
-        name: editName,
-        phone: editPhone,
-      }));
-
-      Alert.alert("Success", data.message);
-
-      setShowEditModal(false);
-    } else {
-      Alert.alert("Error", data.error || "Update failed");
+    } catch (error) {
+      console.log(error);
+      Alert.alert("Error", "Server error");
+    } finally {
+      setSaving(false);
     }
-  } catch (error) {
-    console.log(error);
-    Alert.alert("Error", "Server error");
-  } finally {
-    setSaving(false);
-  }
-};
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -221,12 +225,18 @@ if (response.ok) {
           </View> */}
 
           <View style={styles.profileSection}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.profileImageContainer}
               onPress={() => setShowProfileModal(true)}
             >
               {profileImage ? (
-                <Image source={{ uri: profileImage }} style={styles.profileImage} />
+                <Image
+                  source={{ uri: profileImage }}
+                  style={styles.profileImage}
+                  resizeMode="cover"
+                  onLoad={() => console.log("IMAGE LOADED SUCCESS")}
+                  onError={(e) => console.log("PROFILE IMAGE ERROR:", e.nativeEvent)}
+                />
               ) : (
                 <View style={styles.profileImagePlaceholder}>
                   <Text style={styles.profileImageLetter}>{tenantData.name.charAt(0)}</Text>
@@ -254,11 +264,11 @@ if (response.ok) {
             <View style={styles.divider} />
             <InfoItem icon="business-outline" label={t("property_name") || "Property Name"} value={tenantData.apartment} color="#6366F1" />
             <View style={styles.divider} />
-            <InfoItem 
-              icon="home-outline" 
-              label={t("room_flat_floor") || "Room/Flat & Floor"} 
-              value={`${tenantData.room_number} (${t("floor") || "Floor"}: ${tenantData.floor_number})`} 
-              color="#8B5CF6" 
+            <InfoItem
+              icon="home-outline"
+              label={t("room_flat_floor") || "Room/Flat & Floor"}
+              value={`${tenantData.room_number} (${t("floor") || "Floor"}: ${tenantData.floor_number})`}
+              color="#8B5CF6"
             />
             <View style={styles.divider} />
             <InfoItem icon="location-outline" label={t("location") || "Location"} value={tenantData.location} color="#EC4899" />
@@ -269,34 +279,34 @@ if (response.ok) {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t("account_actions") || "Account Actions"}</Text>
           <View style={styles.actionsCard}>
-            <ActionItem 
-              icon="time-outline" 
-              label={t("payment_history") || "Payment History"} 
-              color="#7C3AED" 
-              onPress={() => navigation.navigate("TenantPaymentHistory")} 
+            <ActionItem
+              icon="time-outline"
+              label={t("payment_history") || "Payment History"}
+              color="#7C3AED"
+              onPress={() => navigation.navigate("TenantPaymentHistory")}
             />
             <ActionItem
-              icon="language-outline"
+              icon="globe-outline"
               label={t("languages") || "Languages"}
               color="#10B981"
               onPress={() => setShowLangModal(true)}
-            />  
-            <ActionItem 
-              icon="notifications-outline" 
-              label={t("notifications") || "Notifications"} 
-              color="#F59E0B" 
+            />
+            <ActionItem
+              icon="notifications-outline"
+              label={t("notifications") || "Notifications"}
+              color="#F59E0B"
               onPress={() => navigation.navigate('TenantNotification')}
             />
-            <ActionItem 
-              icon="log-out-outline" 
-              label={t("logout") || "Sign Out"} 
-              color="#DC2626" 
-              onPress={handleLogout} 
-              isLast 
+            <ActionItem
+              icon="log-out-outline"
+              label={t("logout") || "Sign Out"}
+              color="#DC2626"
+              onPress={handleLogout}
+              isLast
             />
           </View>
         </View>
-         
+
       </ScrollView>
 
       {/* Profile Settings Modal */}
@@ -306,9 +316,9 @@ if (response.ok) {
         animationType="slide"
         onRequestClose={() => setShowProfileModal(false)}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
           onPress={() => setShowProfileModal(false)}
         >
           <View style={styles.modalContent}>
@@ -319,8 +329,8 @@ if (response.ok) {
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 takePhoto();
@@ -332,8 +342,8 @@ if (response.ok) {
               <Text style={styles.optionLabel}>{t("take_photo") || "Take New Photo"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 pickImage();
@@ -345,8 +355,8 @@ if (response.ok) {
               <Text style={styles.optionLabel}>{t("choose_gallery") || "Choose from Gallery"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalOption} 
+            <TouchableOpacity
+              style={styles.modalOption}
               onPress={() => {
                 setShowProfileModal(false);
                 setShowEditModal(true);
@@ -358,8 +368,8 @@ if (response.ok) {
               <Text style={styles.optionLabel}>{t("edit_profile_details") || "Edit Profile Details"}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalCancelBtn} 
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
               onPress={() => setShowProfileModal(false)}
             >
               <Text style={styles.modalCancelText}>{t("cancel") || "Cancel"}</Text>
@@ -410,8 +420,8 @@ if (response.ok) {
               </View>
             </View>
 
-            <TouchableOpacity 
-              style={[styles.saveBtn, saving && { opacity: 0.7 }]} 
+            <TouchableOpacity
+              style={[styles.saveBtn, saving && { opacity: 0.7 }]}
               onPress={handleUpdateProfile}
               disabled={saving}
             >
@@ -422,8 +432,8 @@ if (response.ok) {
               )}
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalCancelBtn} 
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
               onPress={() => setShowEditModal(false)}
             >
               <Text style={styles.modalCancelText}>{t("cancel") || "Cancel"}</Text>

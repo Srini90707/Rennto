@@ -81,6 +81,28 @@ export default function OwnerLoginScreen({ navigation }) {
       if (response.ok) {
         await AsyncStorage.setItem("ownerEmail", email);
         setUserEmail(email); // ✅ Update BookingContext
+
+        // ✅ Upsert into multi-account storage for account switcher
+        try {
+          const raw = await AsyncStorage.getItem('loggedInOwnerAccounts');
+          let accounts = raw ? JSON.parse(raw) : [];
+          const existingIndex = accounts.findIndex(a => a.email === email.trim());
+          const accountData = {
+            email: email.trim(),
+            name: data.name || 'Owner',
+            profileImage: null,
+            lastLogin: new Date().toISOString(),
+          };
+          if (existingIndex >= 0) {
+            accounts[existingIndex] = { ...accounts[existingIndex], ...accountData };
+          } else {
+            accounts.unshift(accountData);
+          }
+          await AsyncStorage.setItem('loggedInOwnerAccounts', JSON.stringify(accounts));
+        } catch (e) {
+          console.log('Account upsert error:', e);
+        }
+
         alert(t("login_success"));
 
         navigation.navigate("OwnerNavigation", {

@@ -10,7 +10,6 @@ import {
   StatusBar,
   TouchableOpacity,
   RefreshControl,
-  Image,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,7 +20,7 @@ import BASE_URL from "@/src/config/Api";
 import COLORS from "../../theme/colors";
 const TenantNotificationScreen = () => {
   const navigation = useNavigation();
-  const { tenantEmail } = useContext(TenantContext);
+  const { tenantPhone } = useContext(TenantContext);
   const { requests, setRequests, refreshTrigger, markAllAsSeen, clearAllNotifications, clearedIds } = useContext(BookingContext);
   const [refreshing, setRefreshing] = useState(false);
   const [joiningIds, setJoiningIds] = useState([]);
@@ -42,10 +41,10 @@ const TenantNotificationScreen = () => {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    tenant_email: tenantEmail,
-                    owner_email: item.owner_email || item.ownerEmail,
-                    property_name: item.propertyName || item.property_name,
-                  }),
+  tenant_phone: tenantPhone,
+  owner_email: item.owner_email || item.ownerEmail,
+  property_name: item.propertyName || item.property_name,
+}),
                 });
                 if (res.ok) {
                   fetchRequests();
@@ -72,25 +71,31 @@ const TenantNotificationScreen = () => {
   };
  
   const fetchRequests = async () => {
-    if (!tenantEmail) return;
-    setRefreshing(true);
-    try {
-      const res = await fetch(
-        `${BASE_URL}/api/tenant_notifications/${encodeURIComponent(tenantEmail)}/`
-      );
-      const data = await res.json();
-      setRequests(data);
-    } catch (error) {
-      console.log("Error fetching notifications");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  if (!tenantPhone) return;
+
+  setRefreshing(true);
+
+  try {
+    const res = await fetch(
+      `${BASE_URL}/api/tenant_notifications/${encodeURIComponent(tenantPhone)}/`
+    );
+
+    const data = await res.json();
+
+    console.log("TENANT NOTIFICATIONS:", data);
+
+    setRequests(data);
+  } catch (error) {
+    console.log("Error fetching notifications", error);
+  } finally {
+    setRefreshing(false);
+  }
+};
  
   useFocusEffect(
     useCallback(() => {
       fetchRequests();
-    }, [tenantEmail, refreshTrigger])
+  }, [tenantPhone, refreshTrigger])
   );
  
   // Mark all as seen when requests are loaded
@@ -102,7 +107,7 @@ const TenantNotificationScreen = () => {
  
   const onRefresh = useCallback(() => {
     fetchRequests();
-  }, [tenantEmail]);
+}, [tenantPhone]);
  
   const getData = (item) => {
     if (item.type === "PAYMENT") {

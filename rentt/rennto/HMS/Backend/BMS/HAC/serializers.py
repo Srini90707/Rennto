@@ -185,12 +185,8 @@ class TenentSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'name',
-            'email',
             'phone',
-            'gender',
-            'identityType',
-            'identityImage',
-            'password'
+            
         ]
         extra_kwargs = {
             'password': {'write_only': True}
@@ -208,9 +204,25 @@ class OwnerLoginSerializer(serializers.Serializer):
 
 
 class TenantBedSerializer(serializers.ModelSerializer):
+
     class Meta:
         model = TenantBeds
         fields = '__all__'
+
+        extra_kwargs = {
+            'email': {
+                'required': False,
+                'allow_null': True,
+                'allow_blank': True
+            },
+            'checkOut': {
+                'required': False,
+                'allow_null': True
+            },
+            'idUri': {
+                'required': False
+            }
+        }
 
 
 class ApartmentBedSerializer(serializers.ModelSerializer):

@@ -997,22 +997,22 @@ export function PropertyDetailsScreen(props) {
     let interval;
 
     const fetchStatus = async () => {
-      try {
-        if (!tenantEmail || !property?.ownerEmail) return;
+  try {
+    if (!tenantPhone || !property?.ownerEmail) return;
 
-        const res = await fetch(
-          `${BASE_URL}/api/check_request_status/${encodeURIComponent(tenantEmail)}/${encodeURIComponent(property.ownerEmail)}/${encodeURIComponent(property.name)}/`
-        );
+    const res = await fetch(
+      `${BASE_URL}/api/check_request_status/${encodeURIComponent(tenantPhone)}/${encodeURIComponent(property.ownerEmail)}/${encodeURIComponent(property.name)}/`
+    );
 
-        const data = await res.json();
+    const data = await res.json();
 
-        console.log("STATUS API:", data);
+    console.log("STATUS API:", data);
 
-        setRequestStatus(data.status);
-      } catch (error) {
-        console.log("Status fetch error", error);
-      }
-    };
+    setRequestStatus(data.status);
+  } catch (error) {
+    console.log("Status fetch error", error);
+  }
+};
 
     fetchStatus(); // initial call
 
@@ -1242,20 +1242,20 @@ export function PropertyDetailsScreen(props) {
       console.log("Booking JSON:", bookingData);
 
       // --- 4. Send Join Request ---
-      const tenantEmail = await AsyncStorage.getItem("tenantEmail");
+      const tenantPhone = await AsyncStorage.getItem("tenantPhone");
 
-      if (!tenantEmail) {
-        alert("Tenant email missing. Please login again.");
-        return;
-      }
+if (!tenantPhone) {
+  alert("Tenant phone missing. Please login again.");
+  return;
+}
 
-      if (!property.ownerEmail) {
-        alert("Owner email missing");
-        return;
-      }
+if (!property.contact) {
+  alert("Owner phone missing");
+  return;
+}
 
-      console.log("Tenant Email:", tenantEmail);
-      console.log("Owner Email:", property.ownerEmail);
+console.log("Tenant Phone:", tenantPhone);
+console.log("Owner Phone:", property.contact);
 
       const response = await fetch(
         `${BASE_URL}/api/send_request/`,
@@ -1265,16 +1265,21 @@ export function PropertyDetailsScreen(props) {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            tenant_email: tenantEmail,
-            owner_email: property.ownerEmail,
-            property_name: property.name,
-            property_type: property.type,
-            check_in: checkIn || "N/A",
-            check_out: checkOut || "N/A",
-            sharing: sharing || "",
-            flat: bhkType || "",
-            section: officeType || area || "",
-          }),
+  tenant_phone: tenantPhone,
+  owner_phone: property.contact,
+
+  property_name: property.name,
+  property_type: property.type,
+
+  check_in: checkIn || "N/A",
+  check_out: checkOut || "N/A",
+
+  sharing: sharing || "",
+
+  flat: bhkType || "",
+
+  section: officeType || area || "",
+}),
         }
       );
 
@@ -1305,6 +1310,7 @@ export function PropertyDetailsScreen(props) {
       alert("Something went wrong. Please try again.");
     }
   };
+
   const handleBookingAction = async () => {
     try {
       // 👉 OPEN FORM
@@ -1374,13 +1380,24 @@ export function PropertyDetailsScreen(props) {
       alert("Something went wrong while picking image.");
     }
   };
-  useEffect(() => {
-    const loadEmail = async () => {
-      const email = await AsyncStorage.getItem("tenantEmail");
-      console.log("Loaded Tenant Email:", email);
-    };
-    loadEmail();
-  }, []);
+ useEffect(() => {
+
+  const loadPhone = async () => {
+
+    const phone =
+      await AsyncStorage.getItem(
+        "tenantPhone"
+      );
+
+    console.log(
+      "Loaded Tenant Phone:",
+      phone
+    );
+  };
+
+  loadPhone();
+
+}, []);
 
   return (
     <View style={[styles.container, { backgroundColor: "#fff" }]}>

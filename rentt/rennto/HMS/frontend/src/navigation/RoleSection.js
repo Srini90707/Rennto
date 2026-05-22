@@ -562,7 +562,7 @@ function RoleSection() {
         <SelectCard
           title={t("continue_tenant")}
           colors={["#4A00E0", "#8E2DE2", "#6A5ACD"]}
-          onPress={() => navigation.navigate("TenantLoginScreen")}
+          onPress={() => navigation.navigate("TenantRegisterScreen")}
         />
 
         <Text

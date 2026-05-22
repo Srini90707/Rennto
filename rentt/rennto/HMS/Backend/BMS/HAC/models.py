@@ -240,26 +240,9 @@ class CommercialFloor(models.Model):
 
 
 class Tenent(models.Model):
-    GENDER_CHOICES = [
-        ('Male', 'Male'),
-        ('Female', 'Female'),
-        ('Other', 'Other'),
-    ]
- 
-    IDENTITY_CHOICES = [
-        ('Aadhar', 'Aadhar'),
-        ('PAN', 'PAN'),
-        ('Other', 'Other'),
-    ]
-    reset_token = models.CharField(max_length=255, blank=True, null=True)
     owner = models.ForeignKey(Owners, on_delete=models.SET_NULL, null=True, blank=True)
     name = models.CharField(max_length=100)
-    email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15)
-    gender = models.CharField(max_length=10, choices=GENDER_CHOICES, null=True, blank=True)
-    identityType = models.CharField(max_length=30, choices=IDENTITY_CHOICES, null=True, blank=True)
-    identityImage = models.ImageField(upload_to='identity_proofs/', null=True, blank=True)
-    password = models.CharField(max_length=128)
  
     def __str__(self):
         return self.name   
@@ -422,25 +405,40 @@ class Payment(models.Model):
         ('FAILED', 'Failed'),
     ]
 
-    tenant_email = models.EmailField()
+    tenant_email = models.EmailField(null=True, blank=True)
+
+    # ✅ ADD THIS
+    tenant_phone = models.CharField(max_length=15, null=True, blank=True)
+
     tenant_name = models.CharField(max_length=255, blank=True, null=True)
     owner_email = models.EmailField()
 
     owner_name = models.CharField(max_length=255)
+
     property_name = models.CharField(max_length=255)
 
     upi_id = models.CharField(max_length=255)
 
     amount = models.FloatField()
+
     txn_ref = models.CharField(max_length=100, unique=True)
 
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PENDING')
-    payment_screenshot = models.ImageField(upload_to='payment_screenshots/', null=True, blank=True)
+    status = models.CharField(
+        max_length=10,
+        choices=STATUS_CHOICES,
+        default='PENDING'
+    )
+
+    payment_screenshot = models.ImageField(
+        upload_to='payment_screenshots/',
+        null=True,
+        blank=True
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.tenant_email} - {self.amount} - {self.status}"
+        return f"{self.tenant_phone} - {self.amount} - {self.status}"
 
 class BankDetails(models.Model):
     owner = models.ForeignKey(

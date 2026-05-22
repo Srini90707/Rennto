@@ -762,14 +762,14 @@
 //   //     }
 
 //   //     const response = await fetch(
-//   //       "http://192.168.1.15:8000/api/tenentbeds/",
+//   //       "http://192.168.1.5:8000/api/tenentbeds/",
 //   //       {
 //   //         method: "POST",
 //   //         body: formData,
 //   //       }
 //   //     );
 //   // const res1 = await fetch(
-//   //       "http://192.168.1.15:8000/api/apartmentbeds/",
+//   //       "http://192.168.1.5:8000/api/apartmentbeds/",
 //   //        {
 //   //         method: "POST",
 //   //         body: formData,
@@ -2537,6 +2537,7 @@ export default function BuildingScreen({ route }) {
   const [tenantsExpanded, setTenantsExpanded] = useState(true);
   const [selectedSection, setSelectedSection] = useState(null);
   const [pendingAllotment, setPendingAllotment] = useState(null);
+  const [editingTenant, setEditingTenant] = useState(null);
   const onPinchStateChange = (e) => {
     if (e.nativeEvent.state === State.END) {
       setPreviewScale((prev) => Math.min(3, Math.max(1, prev)));
@@ -2925,71 +2926,99 @@ export default function BuildingScreen({ route }) {
       ).length,
     0
   );
-  const handleSave = async (row, idx) => {
-    try {
-      const vv = rowEditValues[idx] || {};
+ const handleSave = async (row, idx) => {
+  try {
+    const vv = rowEditValues[idx] || {};
 
-      const propertyType = stayType?.trim().toLowerCase(); // ✅ FIXED
+    const propertyType = stayType?.trim().toLowerCase();
 
-      const phone = vv.phone || row.phone;
-      console.log("FINAL TYPE:", propertyType);
-      console.log("FINAL URL:", url);
-      let url = "";
+    // ✅ USE ID INSTEAD OF PHONE
+    const tenantId = row.id;
 
-      if (propertyType === "hostel") {
-        url = `${BASE_URL}/api/updatehostel/${phone}/`;
-      }
-      else if (propertyType === "apartment") {
-        url = `${BASE_URL}/api/updateapartment/${phone}/`;
-      }
-      else if (propertyType === "commercial") {
-        url = `${BASE_URL}/api/updatecommercial/${phone}/`;
-      }
-      else {
-        alert(`Invalid property type: "${propertyType}"`);
-        console.log("DEBUG stayType:", stayType);
-        return;
-      }
+    let url = "";
 
-      const rawPayload = { ...row, ...vv };
-
-      const payload = {
-        name: rawPayload.name,
-        phone: rawPayload.phone,
-        email: rawPayload.email,
-        bed: Number(rawPayload.bed),
-        floor: rawPayload.floor ? Number(rawPayload.floor) : null,
-        roomno: rawPayload.roomno ? Number(rawPayload.roomno) : null,
-        rent: rawPayload.rent ? Number(rawPayload.rent) : 0,
-        checkIn: rawPayload.checkIn,
-        checkOut: rawPayload.checkOut,
-      };
-
-      console.log("FINAL URL:", url);
-      console.log("PAYLOAD:", payload);
-
-      const response = await fetch(url, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      console.log("BACKEND ERROR:", data);
-
-      if (!response.ok) {
-        throw new Error(data.message || "Something went wrong");
-      }
-
-      alert("Saved successfully ✅");
-
-    } catch (error) {
-      console.error(error);
-      alert("Save failed ❌");
+    if (propertyType === "hostel") {
+      url = `${BASE_URL}/api/updatehostel/${tenantId}/`;
     }
-  };
+    else if (propertyType === "apartment") {
+      url = `${BASE_URL}/api/updateapartment/${tenantId}/`;
+    }
+    else if (propertyType === "commercial") {
+      url = `${BASE_URL}/api/updatecommercial/${tenantId}/`;
+    }
+    else {
+      alert(`Invalid property type: "${propertyType}"`);
+      return;
+    }
+
+    const rawPayload = {
+      ...row,
+      ...vv,
+    };
+
+    // ✅ COMMON PAYLOAD
+    const payload = {
+      name: rawPayload.name,
+      phone: rawPayload.phone,
+      email: rawPayload.email,
+
+      bed: rawPayload.bed
+        ? Number(rawPayload.bed)
+        : 0,
+
+      floor: rawPayload.floor
+        ? Number(rawPayload.floor)
+        : null,
+
+      rent: rawPayload.rent
+        ? Number(rawPayload.rent)
+        : 0,
+
+      checkIn: rawPayload.checkIn,
+      checkOut: rawPayload.checkOut,
+    };
+
+    // ✅ TYPE BASED FIELDS
+    if (propertyType === "hostel") {
+      payload.roomno = rawPayload.roomno
+        ? Number(rawPayload.roomno)
+        : null;
+    }
+
+    if (propertyType === "apartment") {
+      payload.flatno = rawPayload.flatno;
+    }
+
+    if (propertyType === "commercial") {
+      payload.sectionNo = rawPayload.sectionNo;
+    }
+
+    console.log("FINAL URL:", url);
+    console.log("PAYLOAD:", payload);
+
+    const response = await fetch(url, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json();
+
+    console.log("RESPONSE:", data);
+
+    if (!response.ok) {
+      throw new Error(data.error || "Something went wrong");
+    }
+
+    alert("Saved successfully ✅");
+
+  } catch (error) {
+    console.error("SAVE ERROR:", error);
+    alert("Save failed ❌");
+  }
+};
   const emptyRooms = totalRooms - occupiedRooms;
   // const openTenantModal = (floorLabel, room) => {
   //   setSelectedFloor(floorLabel);
@@ -3000,6 +3029,9 @@ export default function BuildingScreen({ route }) {
 
     setSelectedFloor(String(floorLabel || ""));
     setSelectedRoom(String(room || ""));
+
+    setEditingTenant(null);
+    setIdOpenUri("");
 
     const current = getCount(floorLabel, room);
     setBedNumber(Math.min(4, current + 1));
@@ -3217,14 +3249,14 @@ export default function BuildingScreen({ route }) {
   //     }
 
   //     const response = await fetch(
-  //       "http://192.168.1.15:8000/api/tenentbeds/",
+  //       "http://192.168.1.5:8000/api/tenentbeds/",
   //       {
   //         method: "POST",
   //         body: formData,
   //       }
   //     );
   // const res1 = await fetch(
-  //       "http://192.168.1.15:8000/api/apartmentbeds/",
+  //       "http://192.168.1.5:8000/api/apartmentbeds/",
   //        {
   //         method: "POST",
   //         body: formData,
@@ -3251,8 +3283,6 @@ export default function BuildingScreen({ route }) {
       formData.append("checkIn", checkIn);
       formData.append("checkOut", checkOut);
 
-
-
       const floorNumber = selectedFloor
         ? parseInt(selectedFloor.toString().replace("Floor ", ""))
         : null;
@@ -3268,11 +3298,9 @@ export default function BuildingScreen({ route }) {
       else if (stayType === "apartment") {
         formData.append("flatno", selectedRoom);
       }
-
       else if (stayType === "commercial") {
         formData.append("sectionNo", selectedRoom); // ✅ correct
       }
-
 
       formData.append("owner_email", ownerEmail);
 
@@ -3284,51 +3312,80 @@ export default function BuildingScreen({ route }) {
         });
       }
 
-      // 🔥 SELECT API BASED ON TYPE
+      // 🔥 SELECT API & METHOD BASED ON ADD VS EDIT
       let url = "";
+      let method = "POST";
 
-      if (stayType === "hostel") {
-        url = `${BASE_URL}/api/tenentbeds/`;
-      }
-      else if (stayType === "apartment") {
+      const type =
+        stayType === "hostel"
+          ? "hostel"
+          : stayType === "apartment"
+          ? "apartment"
+          : "commercial";
 
-        url = `${BASE_URL}/api/apartmentbeds/`;
-      }
-      else if (stayType === "commercial") {
-        url = `${BASE_URL}/api/commercialbeds/`; // or your commercial API
-      }
-
-      console.log("🚀 Hitting API:", url);
-
-      // ✅ ONLY ONE API CALL
-      const response = await fetch(url, {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await response.json();
-      console.log("Tenant saved:", data);
-
-      if (pendingAllotment?.requestId) {
-        try {
-          await fetch(`${BASE_URL}/api/update_request_status/`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              id: pendingAllotment.requestId,
-              status: "accepted",
-            }),
-          });
-        } catch (err) {
-          console.error("Error updating request status:", err);
+      if (editingTenant) {
+        method = "PATCH";
+        url = `${BASE_URL}/api/update${type}/${editingTenant.id}/`;
+      } else {
+        method = "POST";
+        if (stayType === "hostel") {
+          url = `${BASE_URL}/api/tenentbeds/`;
+        }
+        else if (stayType === "apartment") {
+          url = `${BASE_URL}/api/apartmentbeds/`;
+        }
+        else if (stayType === "commercial") {
+          url = `${BASE_URL}/api/commercialbeds/`;
         }
       }
 
-      addTenant();
+      console.log(`🚀 Hitting API (${method}):`, url);
 
-      if (pendingAllotment) {
-        setPendingAllotment(null);
-        navigation.navigate("OwnerNotificationScreen", { email });
+      const response = await fetch(url, {
+        method: method,
+        body: formData,
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        console.log("Tenant saved successfully:", data);
+        alert(editingTenant ? "Tenant updated successfully" : "Tenant registered successfully");
+
+        if (pendingAllotment?.requestId) {
+          try {
+            await fetch(`${BASE_URL}/api/update_request_status/`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: pendingAllotment.requestId,
+                status: "accepted",
+              }),
+            });
+          } catch (err) {
+            console.error("Error updating request status:", err);
+          }
+        }
+
+        // Trigger refetch of full database state
+        setRefreshTrigger((prev) => prev + 1);
+
+        // Reset all states
+        setIdProofFile("");
+        setIdProofUri("");
+        setIdOpenUri("");
+        setIdPreviewVisible(false);
+        setShowBottomViewId(false);
+        setModalVisible(false);
+        setEditingTenant(null);
+
+        if (pendingAllotment) {
+          setPendingAllotment(null);
+          navigation.navigate("OwnerNotificationScreen", { email });
+        }
+      } else {
+        const errData = await response.json();
+        console.log("SAVE ERROR:", errData);
+        alert("Failed to save tenant. Please check inputs.");
       }
     } catch (error) {
       console.log("Error saving tenant:", error);
@@ -3336,36 +3393,67 @@ export default function BuildingScreen({ route }) {
   };
 
   const deleteTenant = (tenant) => {
-    Alert.alert(
-      "Remove Tenant",
-      `Are you sure you want to remove ${tenant.name} from this room?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: async () => {
-            const type = stayType === "hostel" ? "hostel" : stayType === "apartment" ? "apartment" : "commercial";
-            const endpoint = `delete${type}`;
-            try {
-              const res = await fetch(`${BASE_URL}/api/${endpoint}/${tenant.phone}/`, {
+  Alert.alert(
+    "Remove Tenant",
+    `Are you sure you want to remove ${tenant.name} from this room?`,
+    [
+      { text: "Cancel", style: "cancel" },
+
+      {
+        text: "Delete",
+        style: "destructive",
+
+        onPress: async () => {
+
+          const type =
+            stayType === "hostel"
+              ? "hostel"
+              : stayType === "apartment"
+              ? "apartment"
+              : "commercial";
+
+          const endpoint = `delete${type}`;
+
+          // ✅ USE ID
+          const tenantId = tenant.id;
+
+          console.log("DELETE TENANT ID:", tenantId);
+
+          try {
+
+            const res = await fetch(
+              `${BASE_URL}/api/${endpoint}/${tenantId}/`,
+              {
                 method: "DELETE",
-              });
-              if (res.ok) {
-                alert("Tenant removed successfully");
-                setRefreshTrigger((prev) => prev + 1);
-                setTenantsListModalVisible(false);
-              } else {
-                alert("Failed to remove tenant");
               }
-            } catch (err) {
-              console.error("Delete Error:", err);
+            );
+
+            if (res.ok) {
+
+              alert("Tenant removed successfully");
+
+              setRefreshTrigger((prev) => prev + 1);
+
+              setTenantsListModalVisible(false);
+
+            } else {
+
+              const data = await res.json();
+
+              console.log("DELETE ERROR:", data);
+
+              alert("Failed to remove tenant");
             }
-          },
+
+          } catch (err) {
+
+            console.error("Delete Error:", err);
+          }
         },
-      ]
-    );
-  };
+      },
+    ]
+  );
+};
 
   const editTenant = (tenant) => {
     setTenantName(tenant.name);
@@ -3375,6 +3463,8 @@ export default function BuildingScreen({ route }) {
     setCheckIn(tenant.checkIn || "");
     setCheckOut(tenant.checkOut || "");
     setBedNumber(tenant.bed || 1);
+    setIdOpenUri(tenant.idUri || "");
+    setEditingTenant(tenant);
 
     setTenantsListModalVisible(false);
     setModalVisible(true);
@@ -3870,7 +3960,11 @@ export default function BuildingScreen({ route }) {
                 </View>
                 <TouchableOpacity
                   style={[styles.modalCloseBtn, { backgroundColor: "rgba(255,255,255,0.2)" }]}
-                  onPress={() => setModalVisible(false)}
+                  onPress={() => {
+                    setModalVisible(false);
+                    setEditingTenant(null);
+                    setIdOpenUri("");
+                  }}
                 >
                   <Ionicons name="close" size={24} color={COLORS.WHITE} />
                 </TouchableOpacity>

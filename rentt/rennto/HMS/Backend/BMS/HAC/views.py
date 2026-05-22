@@ -792,87 +792,212 @@ def get_commercialbeds(request, email):
     })
 
 
-@api_view(['DELETE'])
-def delete_hostel_tenant(request, phone):
-    tenants = TenantBeds.objects.filter(phone=phone)
-    if not tenants.exists():
-        return Response({"error": "Tenant not found"}, status=404)
+# @api_view(['DELETE'])
+# def delete_hostel_tenant(request, phone):
+#     tenants = TenantBeds.objects.filter(phone=phone)
+#     if not tenants.exists():
+#         return Response({"error": "Tenant not found"}, status=404)
 
-    tenants.delete()
+#     tenants.delete()
+
+#     return Response({
+#         "message": "Tenant deleted successfully"
+#     })
+
+
+# @api_view(['DELETE'])
+# def delete_apartment_tenant(request, phone):
+#     tenants = ApartmentTenantBeds.objects.filter(phone=phone)
+
+#     if not tenants.exists():
+#         return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
+
+#     tenants.delete()
+
+#     return Response({
+#         "message": "Apartment tenant(s) deleted successfully"
+#     }, status=status.HTTP_200_OK)
+
+
+# @api_view(['DELETE'])
+# def delete_commercial_tenant(request, phone):
+#     tenants = CommercialTenantBeds.objects.filter(phone=phone)
+
+#     if not tenants.exists():
+#         return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
+
+#     tenants.delete()
+
+#     return Response({
+#         "message": "Commercial tenant(s) deleted successfully"
+#     }, status=status.HTTP_200_OK)
+
+@api_view(['DELETE'])
+def delete_hostel_tenant(request, id):
+
+    tenant = TenantBeds.objects.filter(id=id).first()
+
+    if not tenant:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    tenant.delete()
 
     return Response({
-        "message": "Tenant deleted successfully"
+        "message": "Hostel tenant deleted successfully"
     })
 
-
 @api_view(['DELETE'])
-def delete_apartment_tenant(request, phone):
-    tenants = ApartmentTenantBeds.objects.filter(phone=phone)
+def delete_apartment_tenant(request, id):
 
-    if not tenants.exists():
-        return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
+    tenant = ApartmentTenantBeds.objects.filter(id=id).first()
 
-    tenants.delete()
+    if not tenant:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    tenant.delete()
 
     return Response({
-        "message": "Apartment tenant(s) deleted successfully"
-    }, status=status.HTTP_200_OK)
-
+        "message": "Apartment tenant deleted successfully"
+    })
 
 @api_view(['DELETE'])
-def delete_commercial_tenant(request, phone):
-    tenants = CommercialTenantBeds.objects.filter(phone=phone)
+def delete_commercial_tenant(request, id):
 
-    if not tenants.exists():
-        return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
+    tenant = CommercialTenantBeds.objects.filter(id=id).first()
 
-    tenants.delete()
+    if not tenant:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    tenant.delete()
 
     return Response({
-        "message": "Commercial tenant(s) deleted successfully"
-    }, status=status.HTTP_200_OK)
+        "message": "Commercial tenant deleted successfully"
+    })
+
+# @api_view(['PATCH'])
+# def update_hostel_tenant(request, phone):
+#     tenant = TenantBeds.objects.filter(phone=phone).first()
+#     if not tenant:
+#         return Response({"error": "Tenant not found"}, status=404)
+
+#     serializer = TenantBedSerializer(tenant, data=request.data, partial=True)
+#     if serializer.is_valid():
+#         serializer.save()
+#         return Response({"message": "Hostel tenant updated successfully", "data": serializer.data})
+#     return Response(serializer.errors, status=400)
+
+# @api_view(['PATCH'])
+# def update_apartment_tenant(request, phone):
+#     tenant = ApartmentTenantBeds.objects.filter(phone=phone).first()
+#     if not tenant:
+#         return Response({"error": "Tenant not found"}, status=404)
+
+#     serializer = ApartmentBedSerializer(tenant, data=request.data, partial=True)
+#     if serializer.is_valid():
+#         serializer.save()
+#         return Response({"message": "Apartment tenant updated successfully", "data": serializer.data})
+#     return Response(serializer.errors, status=400)
+
+
+# @api_view(['PATCH'])
+# def update_commercial_tenant(request, phone):
+#     tenant = CommercialTenantBeds.objects.filter(phone=phone).first()
+#     if not tenant:
+#         return Response({"error": "Tenant not found"}, status=404)
+
+#     serializer = CommercialBedSerializer(tenant, data=request.data, partial=True)
+#     if serializer.is_valid():
+#         serializer.save()
+#         return Response({"message": "Commercial tenant updated successfully", "data": serializer.data})
+#     return Response(serializer.errors, status=400)
+
 
 @api_view(['PATCH'])
-def update_hostel_tenant(request, phone):
-    tenant = TenantBeds.objects.filter(phone=phone).first()
-    if not tenant:
-        return Response({"error": "Tenant not found"}, status=404)
+def update_hostel_tenant(request, id):
+    tenant = TenantBeds.objects.filter(id=id).first()
 
-    serializer = TenantBedSerializer(tenant, data=request.data, partial=True)
+    if not tenant:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    serializer = TenantBedSerializer(
+        tenant,
+        data=request.data,
+        partial=True
+    )
+
     if serializer.is_valid():
         serializer.save()
-        return Response({"message": "Hostel tenant updated successfully", "data": serializer.data})
+
+        return Response({
+            "message": "Hostel tenant updated successfully",
+            "data": serializer.data
+        })
+
     return Response(serializer.errors, status=400)
 
 @api_view(['PATCH'])
-def update_apartment_tenant(request, phone):
-    tenant = ApartmentTenantBeds.objects.filter(phone=phone).first()
+def update_apartment_tenant(request, id):
+    tenant = ApartmentTenantBeds.objects.filter(id=id).first()
+
     if not tenant:
         return Response({"error": "Tenant not found"}, status=404)
 
-    serializer = ApartmentBedSerializer(tenant, data=request.data, partial=True)
+    serializer = ApartmentBedSerializer(
+        tenant,
+        data=request.data,
+        partial=True
+    )
+
     if serializer.is_valid():
         serializer.save()
-        return Response({"message": "Apartment tenant updated successfully", "data": serializer.data})
-    return Response(serializer.errors, status=400)
 
+        return Response({
+            "message": "Apartment tenant updated successfully",
+            "data": serializer.data
+        })
+
+    return Response(serializer.errors, status=400)
 
 @api_view(['PATCH'])
-def update_commercial_tenant(request, phone):
-    tenant = CommercialTenantBeds.objects.filter(phone=phone).first()
-    if not tenant:
-        return Response({"error": "Tenant not found"}, status=404)
+def update_commercial_tenant(request, id):
+    tenant = CommercialTenantBeds.objects.filter(id=id).first()
 
-    serializer = CommercialBedSerializer(tenant, data=request.data, partial=True)
+    if not tenant:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    serializer = CommercialBedSerializer(
+        tenant,
+        data=request.data,
+        partial=True
+    )
+
     if serializer.is_valid():
         serializer.save()
-        return Response({"message": "Commercial tenant updated successfully", "data": serializer.data})
-    return Response(serializer.errors, status=400)
 
+        return Response({
+            "message": "Commercial tenant updated successfully",
+            "data": serializer.data
+        })
+
+    return Response(serializer.errors, status=400)
 
 @api_view(['GET'])
 def get_all_steps_data(request):
- 
     owners = Owners.objects.all()
 
     all_data = []
@@ -2081,82 +2206,197 @@ def update_request_status(request):
  
 #     return Response({"message": "Request sent successfully"})
 
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from asgiref.sync import async_to_sync
+
+
 @api_view(['POST'])
 def send_join_request(request):
+
     print("REQUEST DATA:", request.data)
- 
-    tenant_email = request.data.get("tenant_email", "").strip()
-    owner_email = request.data.get("owner_email", "").strip()
-    print(f"SENDING JOIN REQUEST: Tenant({tenant_email}) -> Owner({owner_email}) for {request.data.get('property_name')}")
-    property_name = request.data.get("property_name", "").strip()
-    property_type = request.data.get("property_type")
-    check_in = request.data.get("check_in")
-    check_out = request.data.get("check_out")
-    sharing = request.data.get("sharing")
-    flat = request.data.get("flat")
-    section = request.data.get("section")
- 
-    if not tenant_email or not owner_email:
-        return Response({"error": "Missing email fields"}, status=400)
- 
+
+    # ✅ PHONE BASED
+    tenant_phone = request.data.get(
+        "tenant_phone", ""
+    ).strip()
+
+    owner_phone = request.data.get(
+        "owner_phone", ""
+    ).strip()
+
+    property_name = request.data.get(
+        "property_name", ""
+    ).strip()
+
+    property_type = request.data.get(
+        "property_type"
+    )
+
+    check_in = request.data.get(
+        "check_in"
+    )
+
+    check_out = request.data.get(
+        "check_out"
+    )
+
+    sharing = request.data.get(
+        "sharing"
+    )
+
+    flat = request.data.get(
+        "flat"
+    )
+
+    section = request.data.get(
+        "section"
+    )
+
+    print(
+        f"SENDING JOIN REQUEST: "
+        f"Tenant({tenant_phone}) "
+        f"-> Owner({owner_phone}) "
+        f"for {property_name}"
+    )
+
+    # ✅ VALIDATION
+    if not tenant_phone or not owner_phone:
+
+        return Response(
+            {
+                "error":
+                "Missing phone fields"
+            },
+            status=400
+        )
+
+    # ✅ GET TENANT & OWNER
     try:
-        tenant = Tenent.objects.get(email=tenant_email)
-        owner = Owners.objects.get(email=owner_email)
+
+        tenant = Tenent.objects.get(
+            phone=tenant_phone
+        )
+
+        owner = Owners.objects.get(
+            phone=owner_phone
+        )
+
     except Tenent.DoesNotExist:
-        return Response({"error": "Tenant not found"}, status=400)
+
+        return Response(
+            {
+                "error":
+                "Tenant not found"
+            },
+            status=400
+        )
+
     except Owners.DoesNotExist:
-        return Response({"error": "Owner not found"}, status=400)
- 
-    # Deduplication: Check for existing active requests for this specific property
+
+        return Response(
+            {
+                "error":
+                "Owner not found"
+            },
+            status=400
+        )
+
+    # ✅ DUPLICATE CHECK
     existing = JoinRequest.objects.filter(
         tenant=tenant,
         property_name__iexact=property_name,
-        status__in=['pending', 'accepted', 'allotted']
+        status__in=[
+            'pending',
+            'accepted',
+            'allotted'
+        ]
     ).first()
-    
+
     if existing:
-        return Response({"message": "You already have an active request for this property"}, status=200)
- 
+
+        return Response(
+            {
+                "message":
+                "You already have an active request for this property"
+            },
+            status=200
+        )
+
+    # ✅ CREATE REQUEST
     JoinRequest.objects.create(
         tenant=tenant,
         owner=owner,
+
         property_name=property_name,
         property_type=property_type,
+
         check_in=check_in,
         check_out=check_out,
+
         sharing=sharing,
         flat=flat,
         section=section,
+
         status="pending"
     )
-     # 🔥 ADD THIS (IMPORTANT)
+
+    # ✅ SAVE OWNER
     tenant.owner = owner
     tenant.save()
 
-    # WebSocket: Notify Owner
+    # ✅ WEBSOCKET
     try:
+
         channel_layer = get_channel_layer()
-        sanitized_email = owner_email.replace("@", "_").replace(".", "_")
-        
-        # Send to both possible groups for robustness
-        for group in [f"owner_status_{sanitized_email}", f"user_notifications_{sanitized_email}"]:
-            async_to_sync(channel_layer.group_send)(
+
+        sanitized_phone = owner_phone.replace(
+            "+", ""
+        )
+
+        for group in [
+            f"owner_status_{sanitized_phone}",
+            f"user_notifications_{sanitized_phone}"
+        ]:
+
+            async_to_sync(
+                channel_layer.group_send
+            )(
                 group,
                 {
-                    "type": "status_update" if "owner_status" in group else "send_notification",
+                    "type":
+                    "status_update"
+                    if "owner_status" in group
+                    else "send_notification",
+
                     "content": {
-                        "type": "incoming_request",
-                        "message": f"New join request from {tenant.name}",
-                        "id": tenant.id,
-                        "status": "pending"
+                        "type":
+                        "incoming_request",
+
+                        "message":
+                        f"New join request from {tenant.name}",
+
+                        "id":
+                        tenant.id,
+
+                        "status":
+                        "pending"
                     }
                 }
             )
-    except Exception as e:
-        print(f"Owner WS Notification Error: {e}")
- 
-    return Response({"message": "Request sent successfully"})
 
+    except Exception as e:
+
+        print(
+            f"Owner WS Notification Error: {e}"
+        )
+
+    return Response(
+        {
+            "message":
+            "Request sent successfully"
+        }
+    )
  
 @api_view(['GET'])
 def owner_requests(request, email):
@@ -2164,16 +2404,20 @@ def owner_requests(request, email):
         owner = Owners.objects.get(email=email)
     except Owners.DoesNotExist:
         return Response({"error": "Owner not found"}, status=404)
- 
+
     requests = JoinRequest.objects.filter(owner=owner).order_by('-created_at')
- 
+
     data = []
+
     for r in requests:
         data.append({
             "id": r.id,
+
+            # tenant details
             "name": r.tenant.name,
-            "email": r.tenant.email,
             "phone": r.tenant.phone,
+
+            # request details
             "status": r.status,
             "propertyName": r.property_name,
             "propertyType": r.property_type,
@@ -2183,26 +2427,35 @@ def owner_requests(request, email):
             "flat": r.flat,
             "section": r.section,
             "created_at": r.created_at,
-            "idUri": request.build_absolute_uri(r.tenant.identityImage.url) if r.tenant.identityImage else None
+
+            
         })
- 
+
     return Response(data)
- 
-
-
 @api_view(['GET'])
-def tenant_notifications(request, email):
+def tenant_notifications(request, phone):
     try:
-        tenant = Tenent.objects.get(email=email)
-    except Tenent.DoesNotExist:
-        return Response({"error": "Tenant not found"}, status=404)
+        tenant = Tenent.objects.get(phone=phone)
 
-    requests = JoinRequest.objects.filter(tenant=tenant).order_by('-created_at')
-    payments = Payment.objects.filter(tenant_email__iexact=email).order_by('-created_at')
+    except Tenent.DoesNotExist:
+        return Response(
+            {"error": "Tenant not found"},
+            status=404
+        )
+
+    # JOIN REQUESTS ONLY
+    requests = JoinRequest.objects.filter(
+        tenant=tenant
+    ).order_by('-created_at')
+
+    # COMMENTED FOR NOW
+    # payments = Payment.objects.filter(
+    #     tenant_email__iexact=tenant.email
+    # ).order_by('-created_at')
 
     data = []
-    
-    # Add Join Requests
+
+    # JOIN REQUEST NOTIFICATIONS
     for r in requests:
         data.append({
             "id": f"req_{r.id}",
@@ -2210,10 +2463,11 @@ def tenant_notifications(request, email):
             "propertyName": r.property_name,
             "status": r.status,
             "owner_email": r.owner.email,
-            "created_at": r.created_at
+            "created_at": r.created_at,
         })
 
-    # Add Payments (only successful or failed ones to notify the user)
+    # PAYMENT NOTIFICATIONS COMMENTED
+    """
     for p in payments:
         data.append({
             "id": f"pay_{p.id}",
@@ -2222,15 +2476,20 @@ def tenant_notifications(request, email):
             "status": p.status,
             "amount": p.amount,
             "txnRef": p.txn_ref,
-            "created_at": p.created_at
+            "created_at": p.created_at,
         })
+    """
 
-    # Sort by date
-    data.sort(key=lambda x: x['created_at'], reverse=True)
+    # SORT
+    data.sort(
+        key=lambda x: x['created_at'],
+        reverse=True
+    )
+
+    print("PHONE:", phone)
+    print("REQUEST COUNT:", requests.count())
 
     return Response(data)
-
-
 
 @api_view(['POST'])
 def create_issue(request):
@@ -2438,29 +2697,50 @@ def update_issue(request, id):
     return Response(serializer.errors, status=400)
 
 
+from django.db.models import Q
+
 @api_view(['GET'])
-def check_request_status(request, tenant_email, owner_email, property_name):
+def check_request_status(request, tenant_phone, owner_email, property_name):
     try:
-        tenant = Tenent.objects.get(email=tenant_email.strip())
+        tenant = Tenent.objects.get(phone=tenant_phone.strip())
         owner = Owners.objects.get(email=owner_email.strip())
-        
-        # Get the latest request for this SPECIFIC property with flexible matching
+
         stripped_name = property_name.strip()
+
         join_req = JoinRequest.objects.filter(
-            tenant=tenant, 
+            tenant=tenant,
             owner=owner
         ).filter(
             Q(property_name__iexact=stripped_name) |
             Q(property_name__icontains=stripped_name)
         ).order_by('-created_at').first()
-        
+
         if join_req:
-            return Response({"status": join_req.status})
-        else:
-            return Response({"status": "none"})
-            
+            return Response({
+                "status": join_req.status
+            })
+
+        return Response({
+            "status": "none"
+        })
+
+    except Tenent.DoesNotExist:
+        return Response({
+            "status": "none",
+            "error": "Tenant not found"
+        })
+
+    except Owners.DoesNotExist:
+        return Response({
+            "status": "none",
+            "error": "Owner not found"
+        })
+
     except Exception as e:
-        return Response({"status": "none", "error": str(e)})
+        return Response({
+            "status": "none",
+            "error": str(e)
+        })
 
 
 @api_view(['POST'])
@@ -3371,3 +3651,78 @@ def verify_otp(request):
             return Response({"error": "Invalid OTP", "details": response_data}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         return Response({"error": "Error verifying OTP", "details": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from .models import Owners
+
+
+# @api_view(['GET'])
+# def check_user(request, phone):
+
+#     try:
+
+#         user_exists = Owners.objects.filter(
+#             phone=phone
+#         ).exists()
+
+#         user = Owners.objects.filter(
+#             phone=phone
+#         ).first()
+
+#         return Response({
+#             "exists": user_exists,
+#             "user": {
+#                 "id": user.id,
+#                 "name": user.name,
+#                 "phone": user.phone,
+#                 "email": user.email,
+#             } if user else None
+#         })
+
+#     except Exception as e:
+
+#         return Response({
+#             "error": str(e)
+#         }, status=500)
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+
+
+@api_view(['GET'])
+def check_user(request, phone):
+
+    try:
+
+        # ✅ CHECK TENANT TABLE
+        user = Tenent.objects.filter(
+            phone=phone
+        ).first()
+
+        # ✅ USER EXISTS
+        if user:
+
+            return Response({
+                "exists": True,
+                "user": {
+                    "id": user.id,
+                    "name": user.name,
+                    "phone": user.phone,
+                }
+            })
+
+        # ❌ USER NOT FOUND
+        return Response({
+            "exists": False,
+            "user": None
+        })
+
+    except Exception as e:
+
+        return Response({
+            "exists": False,
+            "error": str(e)
+        }, status=500)

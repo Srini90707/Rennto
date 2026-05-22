@@ -17,12 +17,58 @@ urlpatterns = [
     path('getbeds/<path:email>/', views.get_tenantsbeds),
     path('getapartmentbeds/<path:email>/', views.get_apartmentbeds),
     path('getcommercialbeds/<path:email>/', views.get_commercialbeds),
-    path('deletehostel/<str:phone>/', views.delete_hostel_tenant),
-    path('deleteapartment/<str:phone>/', views.delete_apartment_tenant),
-    path('deletecommercial/<str:phone>/', views.delete_commercial_tenant),
-     path('updatehostel/<str:phone>/', views.update_hostel_tenant),
-    path('updateapartment/<str:phone>/', views.update_apartment_tenant),
-    path('updatecommercial/<str:phone>/', views.update_commercial_tenant),
+    # path('deletehostel/<str:phone>/', views.delete_hostel_tenant),
+    # path('deleteapartment/<str:phone>/', views.delete_apartment_tenant),
+    # path('deletecommercial/<str:phone>/', views.delete_commercial_tenant),
+    #  path('updatehostel/<str:phone>/', views.update_hostel_tenant),
+    # path('updateapartment/<str:phone>/', views.update_apartment_tenant),
+    # path('updatecommercial/<str:phone>/', views.update_commercial_tenant),
+     path(
+        'deletehostel/<int:id>/',
+        views.delete_hostel_tenant,
+        name='delete_hostel_tenant'
+    ),
+
+    # =========================
+    # DELETE APARTMENT TENANT
+    # =========================
+    path(
+        'deleteapartment/<int:id>/',
+        views.delete_apartment_tenant,
+        name='delete_apartment_tenant'
+    ),
+
+    # =========================
+    # DELETE COMMERCIAL TENANT
+    # =========================
+    path(
+        'deletecommercial/<int:id>/',
+        views.delete_commercial_tenant,
+        name='delete_commercial_tenant'
+    ),
+    path(
+        'updatehostel/<int:id>/',
+        views.update_hostel_tenant,
+        name='update_hostel_tenant'
+    ),
+
+    # =========================
+    # APARTMENT UPDATE
+    # =========================
+    path(
+        'updateapartment/<int:id>/',
+        views.update_apartment_tenant,
+        name='update_apartment_tenant'
+    ),
+
+    # =========================
+    # COMMERCIAL UPDATE
+    # =========================
+    path(
+        'updatecommercial/<int:id>/',
+        views.update_commercial_tenant,
+        name='update_commercial_tenant'
+    ),
     path('all-owners-data/', views.get_all_steps_data, name='all_owners_data'),
     path('update_status/', views.update_status),
     path('tenantdetails/<str:email>/', views.tenantdetails),
@@ -35,10 +81,13 @@ urlpatterns = [
 
     path('tenantdetails/<str:email>/', views.tenantdetails), 
     path('send_request/', views.send_join_request),
-    path('owner_requests/<path:email>/', views.owner_requests),
+    path('owner_requests/<str:email>/', views.owner_requests),
     path('update_request_status/', views.update_request_status),
     # path('tenant_notifications/<path:email>/', views.tenant_notifications),
-    path('tenant_notifications/<path:email>/', views.tenant_notifications),
+   path(
+    'tenant_notifications/<str:phone>/',
+    views.tenant_notifications
+),
 
 
     path('create-issue/', views.create_issue),
@@ -53,7 +102,10 @@ urlpatterns = [
     
     
     
-    path('check_request_status/<path:tenant_email>/<path:owner_email>/<path:property_name>/', views.check_request_status),
+path(
+    'check_request_status/<str:tenant_phone>/<str:owner_email>/<str:property_name>/',
+    views.check_request_status
+),
     path('withdraw_request/', views.withdraw_request),
     path('forgot-password/', views.forgot_password, name='forgot_password'),
     path('reset-password/<str:token>/', views.reset_password, name='reset_password'),
@@ -86,6 +138,11 @@ urlpatterns = [
     path('notifications/<path:email>/mark-all-read/', views.mark_all_notifications_read),
     path('send-otp/', views.send_otp, name='send_otp'),
     path('verify-otp/', views.verify_otp, name='verify_otp'),
+    path(
+    'check-user/<str:phone>/',
+    views.check_user,
+    name='check_user'
+),
 ]
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

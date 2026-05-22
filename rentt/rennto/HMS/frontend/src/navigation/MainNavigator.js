@@ -2,7 +2,7 @@ import { createStackNavigator } from "@react-navigation/stack";
 import React from "react";
 import OwnerLoginScreen from "../screens/auth/OwnerLoginScreen";
 import OwnerRegistrationScreen from "../screens/auth/OwnerRegistrationScreen";
-import TenantLoginScreen from "../screens/auth/TenantLoginScreen";
+
 import TenantRegisterScreen from "../screens/auth/TenantRegisterScreen";
 import OwnerNavigation  from "./OwnerNavigaton";
 import OwnerNotificationScreen from "../screens/owner/OwnerNotificationScreen";
@@ -37,7 +37,7 @@ export default function MainNavigator() {
       
       <Stack.Screen name="RoleSection" component={RoleSection} />
 <Stack.Screen name="WelcomeScreen" component={WelcomeScreen} />
-      <Stack.Screen name="TenantLoginScreen" component={TenantLoginScreen} />
+      
 <Stack.Screen name="OwnerHomeScreen" component={OwnerHomeScreen}/>
       <Stack.Screen name="OwnerLoginScreen" component={OwnerLoginScreen} />
      {/* <Stack.Screen name="Loading" component={LoadingScreen} /> */}

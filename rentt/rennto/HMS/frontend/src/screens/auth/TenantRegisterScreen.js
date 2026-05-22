@@ -1,51 +1,51 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Picker } from "@react-native-picker/picker";
-import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import BASE_URL from "@/src/config/Api";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLanguage } from "../../utils/LanguageContext";
 import {
+  ActivityIndicator,
   Alert,
   Animated,
   Easing,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
- 
+
 import COLORS from "@/src/theme/colors";
- 
+
 const WHITE = COLORS.WHITE;
 const NAVY = COLORS.PRIMARY;
- 
+const LIGHT_PURPLE = COLORS.PRIMARY_LIGHT;
+const apiKey = process.env.EXPO_PUBLIC_OTP_API_KEY;
+
 export default function TenantRegisterScreen({ navigation }) {
   const { t } = useLanguage();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(40)).current;
- 
+
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
- 
-  const [showOTPField, setShowOTPField] = useState(false);
   const [otp, setOtp] = useState("");
   const [sessionId, setSessionId] = useState("");
-  const [loading, setLoading] = useState(false);
+
+  const [showOTPField, setShowOTPField] = useState(false);
+  const [showNameField, setShowNameField] = useState(false);
   const [isPhoneVerified, setIsPhoneVerified] = useState(false);
- 
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
- 
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
- 
+
+  const [loadingOTP, setLoadingOTP] = useState(false);
+  const [loadingVerify, setLoadingVerify] = useState(false);
+  const [loadingRegister, setLoadingRegister] = useState(false);
+
   const [errors, setErrors] = useState({});
- 
+
   useEffect(() => {
     Animated.parallel([
       Animated.timing(fadeAnim, {
@@ -61,136 +61,179 @@ export default function TenantRegisterScreen({ navigation }) {
       }),
     ]).start();
   }, [fadeAnim, slideAnim]);
- 
-  /* ---------------- HELPERS & VALIDATION ---------------- */
- 
+
+  /* ---------------- VALIDATION ---------------- */
+
   const removeEmojis = (text) =>
-    text.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "");
- 
+    text.replace(/[\u{1F000}-\u{1FFFF}]/gu, "")
+        .replace(/[\u2600-\u27BF]/g, "");
+
   const validateName = (name) => {
     const regex = /^[A-Za-z ]{3,30}$/;
     return regex.test(name) && name.trim().length >= 3;
   };
- 
+
   const validatePhone = (phone) => /^[6-9][0-9]{9}$/.test(phone);
- 
-  const validateEmail = (email) => {
-    const regex = /^[a-z0-9._%+-]+@gmail\.com$/;
-    return regex.test(email) && !email.includes("..") && !email.startsWith(".") && !/\s/.test(email);
-  };
- 
-  const validatePassword = (password) =>
-    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_+])[A-Za-z\d@$!%*?&#^()_+]{8,}$/.test(password);
- 
-  /* OTP LOGIC */
-const handleGetOTP = async () => {
-  if (!validatePhone(phone)) {
-    setErrors((prev) => ({
-      ...prev,
-      phone: "Enter valid 10-digit number",
-    }));
-    return;
-  }
- 
-  try {
-    setLoading(true);
- 
-    const apiKey = "67d53d99-52ac-11f1-9800-0200cd936042";
- 
-    const response = await fetch(
-      `https://2factor.in/API/V1/${apiKey}/SMS/+91${phone}/AUTOGEN/Rennto_Login_OTP`
-    );
- 
-    const data = await response.json();
- 
-    console.log(data);
- 
-    if (data.Status === "Success") {
-      setSessionId(data.Details);
- 
-      setShowOTPField(true);
- 
-      Alert.alert("Success", "OTP Sent Successfully");
-    } else {
-      Alert.alert("Error", data.Details);
-    }
-  } catch (error) {
-    console.log(error);
- 
-    Alert.alert("Error", "Failed To Send OTP");
-  } finally {
-    setLoading(false);
-  }
-};
- 
-const handleVerifyOTP = async () => {
-  if (!otp.trim()) {
-    setErrors((prev) => ({
-      ...prev,
-      otp: "Enter OTP",
-    }));
-    return;
-  }
- 
-  try {
-    setLoading(true);
- 
-    const apiKey = "67d53d99-52ac-11f1-9800-0200cd936042";
- 
-    const response = await fetch(
-      `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY/${sessionId}/${otp}`
-    );
- 
-    const data = await response.json();
- 
-    console.log(data);
- 
-    if (data.Status === "Success") {
-      setIsPhoneVerified(true);
- 
-      setShowOTPField(false);
- 
-      Alert.alert("Success", "Mobile Verified");
-    } else {
+
+  /* ---------------- SEND OTP ---------------- */
+
+  const handleGetOTP = async () => {
+
+    if (!validatePhone(phone)) {
       setErrors((prev) => ({
         ...prev,
-        otp: "Invalid OTP",
+        phone: "Enter valid 10-digit number",
       }));
+      return;
     }
-  } catch (error) {
-    console.log(error);
- 
-    Alert.alert("Error", "OTP Verification Failed");
-  } finally {
-    setLoading(false);
-  }
-};
- 
-  /* SUBMIT HANDLER */
+
+    try {
+
+      setLoadingOTP(true);
+
+      const response = await fetch(
+        `https://2factor.in/API/V1/${apiKey}/SMS/${phone}/AUTOGEN3/OTP1`
+      );
+
+      const data = await response.json();
+      console.log("OTP Response:", data);
+
+      if (data.Status === "Success") {
+
+        setSessionId(data.Details);
+        setShowOTPField(true);
+        setOtp("");
+        setErrors({});
+
+        Alert.alert("Success", "OTP sent successfully");
+
+      } else {
+        Alert.alert("Error", "Failed to send OTP");
+      }
+
+    } catch (error) {
+
+      console.log(error);
+      Alert.alert("Error", "Something went wrong");
+
+    } finally {
+
+      setLoadingOTP(false);
+
+    }
+  };
+
+  /* ---------------- RESEND OTP ---------------- */
+
+  const handleResendOTP = () => {
+    setOtp("");
+    setErrors({});
+    setShowOTPField(false);
+    setSessionId("");
+  };
+
+  /* ---------------- VERIFY OTP ---------------- */
+
+  const handleVerifyOTP = async () => {
+
+    if (!otp.trim() || otp.length !== 4) {
+      setErrors((prev) => ({
+        ...prev,
+        otp: "Enter valid 4-digit OTP",
+      }));
+      return;
+    }
+
+    try {
+
+      setLoadingVerify(true);
+
+      const response = await fetch(
+        `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY/${sessionId}/${otp}`
+      );
+
+      const data = await response.json();
+      console.log("OTP VERIFY RESPONSE:", data);
+
+      if (data.Status !== "Success") {
+
+        setOtp("");
+        setErrors((prev) => ({
+          ...prev,
+          otp: "Invalid OTP",
+        }));
+        return;
+      }
+
+      setIsPhoneVerified(true);
+
+      const checkResponse = await fetch(
+        `${BASE_URL}/api/check-user/${phone}/`
+      );
+
+      const userData = await checkResponse.json();
+      console.log("USER CHECK:", userData);
+
+      if (userData.exists) {
+
+        await AsyncStorage.setItem("tenantPhone", phone);
+
+        Alert.alert("Welcome", "Login Successful");
+
+        navigation.reset({
+          index: 0,
+          routes: [{ name: "TenantNavigation" }],
+        });
+
+      } else {
+
+        setShowOTPField(false);
+        setShowNameField(true);
+
+      }
+
+    } catch (error) {
+
+      console.log("VERIFY OTP ERROR:", error);
+      Alert.alert("Error", "Something went wrong");
+
+    } finally {
+
+      setLoadingVerify(false);
+
+    }
+  };
+
+  /* ---------------- REGISTER ---------------- */
+
   const handleRegister = async () => {
-    let e = {};
-    if (!name.trim() || !validateName(name)) e.name = t("name_error") || "Name must be 3-30 letters only";
-    if (!email.trim() || !validateEmail(email)) e.email = t("email_error") || "Enter valid gmail (ex: name@gmail.com)";
-    if (!phone || !validatePhone(phone)) e.phone = t("phone_error") || "Phone must start with 6-9 and be 10 digits";
-    if (!isPhoneVerified) e.phone = "Mobile number must be verified";
-    if (!validatePassword(password)) e.password = t("password_format_error") || "Password must contain uppercase, lowercase, number & special character";
-    if (password !== confirmPassword) e.confirmPassword = t("password_mismatch") || "Passwords do not match";
- 
+
+    const e = {};
+
+    if (!name.trim() || !validateName(name)) {
+      e.name = t("name_error") || "Name must be 3-30 letters only";
+    }
+
+    if (!isPhoneVerified) {
+      e.phone = "Mobile number must be verified";
+    }
+
     setErrors(e);
     if (Object.keys(e).length > 0) return;
- 
+
     try {
+
+      setLoadingRegister(true);
+
       const formData = new FormData();
       formData.append("name", name);
-      formData.append("email", email);
       formData.append("phone", phone);
-      formData.append("password", password);
- 
+
       const response = await fetch(`${BASE_URL}/api/tenent/`, {
         method: "POST",
         body: formData,
       });
- 
+
       const responseText = await response.text();
       let data;
       try {
@@ -198,176 +241,415 @@ const handleVerifyOTP = async () => {
       } catch (e) {
         data = { message: responseText };
       }
- 
+
       if (response.status === 201 || response.status === 200) {
-        Alert.alert(t("success") || "Success", t("registration_success") || "Registration Successful!");
-        navigation.navigate("TenantLoginScreen");
+
+        await AsyncStorage.setItem("tenantPhone", phone);
+
+        Alert.alert(
+          t("success") || "Success",
+          t("registration_success") || "Registration Successful!"
+        );
+
+        navigation.reset({
+          index: 0,
+          routes: [{ name: "TenantNavigation" }],
+        });
+
       } else {
+
         console.log("Registration Error:", data);
-        Alert.alert(t("error") || "Error", data.errors ? JSON.stringify(data.errors) : (data.message || t("registration_failed") || "Registration failed"));
+        Alert.alert(
+          t("error") || "Error",
+          data.errors
+            ? JSON.stringify(data.errors)
+            : data.message || t("registration_failed") || "Registration failed"
+        );
+
       }
+
     } catch (error) {
+
       console.error("Network Error:", error);
-      Alert.alert(t("error") || "Error", t("server_error") || "Server not reachable. Please check your connection.");
+      Alert.alert(
+        t("error") || "Error",
+        t("server_error") || "Server not reachable. Please check your connection."
+      );
+
+    } finally {
+
+      setLoadingRegister(false);
+
     }
   };
- 
+
+  /* ---------------- UI ---------------- */
+
+  // Determine current loading state
+  const isLoading = loadingOTP || loadingVerify || loadingRegister;
+
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      <LinearGradient colors={[WHITE, WHITE]} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.outerContainer} keyboardShouldPersistTaps="handled">
-          <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-            <Text style={styles.title}>{t("register_title") || "Create Account"}</Text>
- 
-            {/* NAME */}
-            <View style={styles.inputWrapper}>
-              <Ionicons name="person-outline" size={20} color={NAVY} />
-              <TextInput
-                style={styles.input}
-                placeholder={t("full_name") || "Full Name"}
-                maxLength={30}
-                value={name}
-                onChangeText={(text) => {
-                  const clean = removeEmojis(text).replace(/[^A-Za-z ]/g, "");
-                  setName(clean);
-                  setErrors((prev) => ({ ...prev, name: validateName(clean) ? "" : t("name_char_error") || "Name must be 3 Chars" }));
-                }}
+    <>
+      {/* ✅ SAME StatusBar as OwnerLoginScreen */}
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor={NAVY}
+      />
+
+      <View style={styles.container}>
+
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.innerContainer}
+        >
+
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: fadeAnim,
+                transform: [{ translateY: slideAnim }],
+              },
+            ]}
+          >
+
+            {/* ✅ SAME ICON STYLE as OwnerLoginScreen */}
+            <View style={styles.iconContainer}>
+              <Ionicons
+                name="person-circle-outline"
+                size={75}
+                color={LIGHT_PURPLE}
               />
             </View>
-            {errors.name && <Text style={styles.error}>{errors.name}</Text>}
- 
-            {/* EMAIL */}
-            <View style={styles.inputWrapper}>
-              <Ionicons name="mail-outline" size={20} color={NAVY} />
-              <TextInput
-                style={styles.input}
-                placeholder={t("email_placeholder") || "Email"}
-                keyboardType="email-address"
-                value={email}
-                onChangeText={(text) => {
-                  const clean = removeEmojis(text).replace(/\s/g, "").toLowerCase();
-                  setEmail(clean);
-                  setErrors((prev) => ({ ...prev, email: validateEmail(clean) ? "" : t("email_error") || "Enter valid email" }));
-                }}
+
+            {/* ✅ SAME TITLE STYLE */}
+            <Text style={styles.title}>
+              {t("register_title") || "Create Account"}
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Register With Mobile OTP
+            </Text>
+
+            {/* PHONE INPUT — same style as OwnerLoginScreen */}
+            <View style={[
+              styles.inputContainer,
+              isPhoneVerified && styles.inputDisabled,
+            ]}>
+
+              <Ionicons
+                name="call-outline"
+                size={20}
+                color={isPhoneVerified ? COLORS.TEXT_SECONDARY : LIGHT_PURPLE}
               />
-            </View>
-            {errors.email && <Text style={styles.error}>{errors.email}</Text>}
- 
-            {/* PHONE */}
-            <View style={styles.inputWrapper}>
-              <Ionicons name="call-outline" size={20} color={NAVY} />
+
               <TextInput
+                placeholder="Enter Mobile Number"
+                placeholderTextColor="#8A8F98"
                 style={styles.input}
-                placeholder={t("phone_number") || "Phone"}
-                keyboardType="numeric"
+                keyboardType="number-pad"
                 maxLength={10}
                 editable={!isPhoneVerified}
                 value={phone}
                 onChangeText={(text) => {
                   const clean = text.replace(/[^0-9]/g, "");
                   setPhone(clean);
-                  setErrors((prev) => ({ ...prev, phone: validatePhone(clean) ? "" : t("phone_error") || "Invalid Number" }));
+                  setErrors((prev) => ({ ...prev, phone: "" }));
                 }}
               />
-              {isPhoneVerified ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Ionicons name="checkmark-circle" size={20} color="green" />
-                  <Text style={{ color: 'green', fontWeight: 'bold', marginLeft: 4 }}>Verified</Text>
+
+              {/* VERIFIED BADGE */}
+              {isPhoneVerified && (
+                <View style={styles.verifiedBadge}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={20}
+                    color="green"
+                  />
+                  <Text style={styles.verifiedText}>Verified</Text>
                 </View>
-              ) : (
-                validatePhone(phone) && !showOTPField && (
-                  <TouchableOpacity onPress={handleGetOTP} style={{ backgroundColor: NAVY, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8 }}>
-                    <Text style={{ color: WHITE, fontWeight: 'bold', fontSize: 12 }}>Get OTP</Text>
-                  </TouchableOpacity>
-                )
               )}
+
+              {/* GET OTP INLINE BUTTON */}
+              {!isPhoneVerified &&
+                validatePhone(phone) &&
+                !showOTPField && (
+                  <TouchableOpacity
+                    onPress={handleGetOTP}
+                    disabled={loadingOTP}
+                    style={[
+                      styles.inlineBtn,
+                      loadingOTP && styles.buttonDisabled,
+                    ]}
+                  >
+                    {loadingOTP ? (
+                      <ActivityIndicator size="small" color={WHITE} />
+                    ) : (
+                      <Text style={styles.inlineBtnText}>Get OTP</Text>
+                    )}
+                  </TouchableOpacity>
+                )}
+
             </View>
-            {errors.phone && <Text style={styles.error}>{errors.phone}</Text>}
- 
-            {/* OTP INPUT */}
+
+            {errors.phone ? (
+              <Text style={styles.error}>{errors.phone}</Text>
+            ) : null}
+
+            {/* OTP INPUT — same style as OwnerLoginScreen */}
             {showOTPField && !isPhoneVerified && (
               <View>
-                <View style={[styles.inputWrapper, { borderColor: NAVY, borderWidth: 1 }]}>
-                  <Ionicons name="keypad-outline" size={20} color={NAVY} />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Enter OTP"
-                    keyboardType="numeric"
-                    maxLength={6}
-                    value={otp}
-                    onChangeText={setOtp}
+
+                <View style={styles.inputContainer}>
+
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={20}
+                    color={LIGHT_PURPLE}
                   />
-                  <TouchableOpacity onPress={handleVerifyOTP} style={{ backgroundColor: 'green', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8 }}>
-                    <Text style={{ color: WHITE, fontWeight: 'bold', fontSize: 12 }}>Verify</Text>
-                  </TouchableOpacity>
+
+                  <TextInput
+                    placeholder="Enter 4-digit OTP"
+                    placeholderTextColor="#8A8F98"
+                    style={styles.input}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    value={otp}
+                    autoFocus
+                    onChangeText={(text) => {
+                      setOtp(text);
+                      setErrors((prev) => ({ ...prev, otp: "" }));
+                    }}
+                  />
+
                 </View>
-                {errors.otp && <Text style={styles.error}>{errors.otp}</Text>}
+
+                {errors.otp ? (
+                  <Text style={styles.error}>{errors.otp}</Text>
+                ) : null}
+
+                {/* RESEND BUTTON — same style as OwnerLoginScreen */}
+                <TouchableOpacity
+                  onPress={handleResendOTP}
+                  disabled={loadingVerify}
+                  style={styles.resendBtn}
+                >
+                  <Text style={styles.resendText}>
+                    Wrong number or didn't receive OTP?{" "}
+                    <Text style={styles.resendLink}>Resend</Text>
+                  </Text>
+                </TouchableOpacity>
+
               </View>
             )}
- 
- 
-            {/* PASSWORD */}
-            <View style={styles.inputWrapper}>
-              <Ionicons name="lock-closed-outline" size={20} color={NAVY} />
-              <TextInput
-                style={styles.input}
-                placeholder={t("password_placeholder") || "Password"}
-                secureTextEntry={!showPassword}
-                value={password}
-                onChangeText={(text) => {
-                  const clean = removeEmojis(text);
-                  setPassword(clean);
-                  setErrors((prev) => ({ ...prev, password: validatePassword(clean) ? "" : t("weak_password") || "Weak Password" }));
-                }}
-              />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-                <Ionicons name={showPassword ? "eye-outline" : "eye-off-outline"} size={20} color={NAVY} />
+
+            {/* NAME INPUT — appears after OTP verified */}
+            {showNameField && (
+              <View>
+
+                <View style={styles.inputContainer}>
+
+                  <Ionicons
+                    name="person-outline"
+                    size={20}
+                    color={LIGHT_PURPLE}
+                  />
+
+                  <TextInput
+                    placeholder="Enter Full Name"
+                    placeholderTextColor="#8A8F98"
+                    style={styles.input}
+                    maxLength={30}
+                    autoFocus
+                    value={name}
+                    onChangeText={(text) => {
+                      const clean = removeEmojis(text)
+                        .replace(/[^A-Za-z ]/g, "");
+                      setName(clean);
+                      setErrors((prev) => ({
+                        ...prev,
+                        name: validateName(clean)
+                          ? ""
+                          : "Name must be 3+ letters",
+                      }));
+                    }}
+                  />
+
+                </View>
+
+                {errors.name ? (
+                  <Text style={styles.error}>{errors.name}</Text>
+                ) : null}
+
+              </View>
+            )}
+
+            {/* MAIN BUTTON — same exact style as OwnerLoginScreen */}
+            {(showOTPField || showNameField) && (
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  isLoading && styles.buttonDisabled,
+                ]}
+                onPress={showNameField ? handleRegister : handleVerifyOTP}
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color={WHITE} size="small" />
+                ) : (
+                  <Text style={styles.buttonText}>
+                    {showNameField ? "Register" : "Verify OTP"}
+                  </Text>
+                )}
               </TouchableOpacity>
-            </View>
-            {errors.password && <Text style={styles.error}>{errors.password}</Text>}
- 
-            {/* CONFIRM PASSWORD */}
-            <View style={styles.inputWrapper}>
-              <Ionicons name="lock-closed-outline" size={20} color={NAVY} />
-              <TextInput
-                style={styles.input}
-                placeholder={t("confirm_password") || "Confirm Password"}
-                secureTextEntry={!showConfirmPassword}
-                value={confirmPassword}
-                onChangeText={(text) => {
-                  const clean = removeEmojis(text);
-                  setConfirmPassword(clean);
-                  setErrors((prev) => ({ ...prev, confirmPassword: clean === password ? "" : t("password_mismatch") || "Passwords mismatch" }));
-                }}
-              />
-              <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
-                <Ionicons name={showConfirmPassword ? "eye-outline" : "eye-off-outline"} size={20} color={NAVY} />
-              </TouchableOpacity>
-            </View>
-            {errors.confirmPassword && <Text style={styles.error}>{errors.confirmPassword}</Text>}
- 
-            <TouchableOpacity onPress={handleRegister}>
-              <LinearGradient colors={[NAVY, COLORS.PRIMARY_LIGHT]} style={styles.button}>
-                <Text style={styles.buttonText}>{t("register_title") || "Register"}</Text>
-              </LinearGradient>
-            </TouchableOpacity>
+            )}
+
           </Animated.View>
-        </ScrollView>
-      </LinearGradient>
-    </KeyboardAvoidingView>
+
+        </KeyboardAvoidingView>
+
+      </View>
+    </>
   );
 }
- 
+
 const styles = StyleSheet.create({
-  outerContainer: { flexGrow: 1, justifyContent: "center", padding: 20 },
-  card: { backgroundColor: WHITE, borderRadius: 30, padding: 25, elevation: 15 },
-  title: { fontSize: 26, fontWeight: "700", textAlign: "center", marginBottom: 25, color: NAVY },
-  inputWrapper: { flexDirection: "row", alignItems: "center", backgroundColor: COLORS.CARD, borderRadius: 18, paddingHorizontal: 15, marginVertical: 8 },
-  input: { flex: 1, padding: 12 },
-  uploadButton: { flexDirection: "row", justifyContent: "center", padding: 14, borderRadius: 18, backgroundColor: COLORS.BLUE_LIGHT, marginTop: 10 },
-  uploadText: { marginLeft: 10, fontWeight: "600", color: NAVY },
-  button: { padding: 18, borderRadius: 22, alignItems: "center", marginTop: 25 },
-  buttonText: { color: WHITE, fontSize: 17, fontWeight: "bold" },
-  error: { color: "red", fontSize: 12, marginLeft: 8 },
+
+  // ✅ EXACT SAME as OwnerLoginScreen styles
+  container: {
+    flex: 1,
+    backgroundColor: WHITE,
+  },
+
+  innerContainer: {
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+
+  card: {
+    backgroundColor: WHITE,
+    borderRadius: 20,
+    padding: 30,
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOpacity: 0.1,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+  },
+
+  iconContainer: {
+    alignItems: "center",
+    marginBottom: 20,
+  },
+
+  title: {
+    fontSize: 26,
+    fontWeight: "bold",
+    textAlign: "center",
+    color: "#0B1F3A",
+  },
+
+  subtitle: {
+    textAlign: "center",
+    marginBottom: 30,
+    marginTop: 6,
+    color: COLORS.TEXT_SECONDARY,
+  },
+
+  inputContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.CARD,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: COLORS.BORDER,
+  },
+
+  inputDisabled: {
+    backgroundColor: "#F0F0F0",
+    borderColor: "#DDDDDD",
+    opacity: 0.7,
+  },
+
+  input: {
+    flex: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    fontSize: 16,
+    color: COLORS.TEXT_PRIMARY,
+  },
+
+  button: {
+    backgroundColor: NAVY,
+    padding: 16,
+    borderRadius: 12,
+    alignItems: "center",
+    marginTop: 15,
+  },
+
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+
+  buttonText: {
+    color: WHITE,
+    fontSize: 16,
+    fontWeight: "bold",
+  },
+
+  error: {
+    color: "red",
+    fontSize: 12,
+    marginLeft: 5,
+    marginBottom: 8,
+  },
+
+  resendBtn: {
+    alignItems: "center",
+    marginBottom: 5,
+    marginTop: 2,
+  },
+
+  resendText: {
+    color: COLORS.TEXT_SECONDARY,
+    fontSize: 13,
+  },
+
+  resendLink: {
+    color: LIGHT_PURPLE,
+    fontWeight: "bold",
+  },
+
+  // Extra styles for tenant screen
+  verifiedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+
+  verifiedText: {
+    color: "green",
+    fontWeight: "bold",
+    fontSize: 12,
+    marginLeft: 4,
+  },
+
+  inlineBtn: {
+    backgroundColor: NAVY,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    minWidth: 60,
+    alignItems: "center",
+  },
+
+  inlineBtnText: {
+    color: WHITE,
+    fontWeight: "bold",
+    fontSize: 12,
+  },
+
 });
- 

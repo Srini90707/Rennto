@@ -58,8 +58,7 @@ export default function OwnerProfile({ navigation }) {
   const [profileImage, setProfileImage] = useState(null);
 
   const scrollRef = useRef(null);
-  const scrollOffsetRef = useRef(0);
-  const [scrollOffset, setScrollOffset] = useState(0);
+  const scrollY = useRef(new Animated.Value(0)).current;
 
   // --- Animation State & Refs ---
   const [coords, setCoords] = useState(null);
@@ -448,16 +447,15 @@ export default function OwnerProfile({ navigation }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#F9FAFB' }}>
-      <ScrollView
+      <Animated.ScrollView
         ref={scrollRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 100 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#7A3FC4"]} />}
-        onScroll={(e) => {
-          const y = e.nativeEvent.contentOffset.y;
-          scrollOffsetRef.current = y;
-          if (!animationFinished) setScrollOffset(y);
-        }}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: true }
+        )}
         scrollEventThrottle={16}
       >
         {/* Header Gradient */}
@@ -491,7 +489,7 @@ export default function OwnerProfile({ navigation }) {
             </TouchableOpacity>
             <View style={styles.nameContainer}>
               <Text style={styles.profileName}>{editableOwner.name}</Text>
-              <Ionicons name="chevron-down" size={16} color="#5B21B6" style={{ marginLeft: 4, marginTop: 2 }} />
+
             </View>
             <Text style={styles.profileRole}>{editableOwner.role}</Text>
           </View>
@@ -611,7 +609,7 @@ export default function OwnerProfile({ navigation }) {
               icon="time-outline"
               label={t("payment_history") || "Payment History"}
               color="#7C3AED"
-              onPress={() => navigation.navigate('OwnerPaymentHistory')}
+              onPress={() => navigation.navigate('OwnerPaymentHistory', { email: editableOwner.email })}
             />
             <SettingsRow
               icon="globe-outline"
@@ -631,7 +629,7 @@ export default function OwnerProfile({ navigation }) {
           </View>
         </View>
 
-      </ScrollView>
+      </Animated.ScrollView>
 
       {/* Profile Settings Modal */}
       <Modal
@@ -766,8 +764,13 @@ export default function OwnerProfile({ navigation }) {
 
       {/* Absolute Coin Animation Layer - follows scroll */}
       {coords && !animationFinished && (
-        <View
-          style={[StyleSheet.absoluteFill, { top: -scrollOffset }]}
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              transform: [{ translateY: Animated.multiply(scrollY, -1) }]
+            }
+          ]}
           pointerEvents="none"
         >
           {coinsAnim.map((coin, index) => {
@@ -811,7 +814,7 @@ export default function OwnerProfile({ navigation }) {
                       padding: 2,
                       justifyContent: 'center',
                       alignItems: 'center',
-                    }}
+                     }}
                   >
                     <View style={{
                       width: '100%',
@@ -924,7 +927,7 @@ export default function OwnerProfile({ navigation }) {
               );
             }
           })}
-        </View>
+        </Animated.View>
       )}
     </View>
   );

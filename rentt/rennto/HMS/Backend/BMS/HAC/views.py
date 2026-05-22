@@ -120,12 +120,12 @@ def get_payment_details(request, email):
         hostel = StayHostelDetails.objects.filter(owner__email=email).first()
         if hostel:
             return Response({"data": {"upi_id": hostel.upi_id, "rent": hostel.rent}}, status=status.HTTP_200_OK)
-            
+           
         # Check apartments
         apt = ApartmentStayDetails.objects.filter(owner__email=email).first()
         if apt:
             return Response({"data": {"upi_id": apt.upi_id, "rent": apt.rent}}, status=status.HTTP_200_OK)
-            
+           
         return Response({"error": "No payment details found"}, status=status.HTTP_404_NOT_FOUND)
     except Exception as e:
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -1499,7 +1499,19 @@ def get_tenant_payment_details(request, email):
                 status=status.HTTP_404_NOT_FOUND
             )
  
-        owner = request_obj.owner
+        # Safety check: Catch if the owner foreign key has been orphaned/deleted
+        try:
+            owner = request_obj.owner
+        except Exception:
+            owner = None
+ 
+        if not owner:
+            return Response(
+                {
+                    "error": "Property owner details are missing or corrupt."
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
  
         # =========================================
         # BANK DETAILS
@@ -1509,13 +1521,7 @@ def get_tenant_payment_details(request, email):
         ).first()
  
         if not bank_details:
- 
-            return Response(
-                {
-                    "error": "Owner payment details not found."
-                },
-                status=status.HTTP_404_NOT_FOUND
-            )
+            print("Owner bank details not found, using owner phone as fallback.")
  
         # =========================================
         # DEFAULT VALUES
@@ -1636,7 +1642,7 @@ def get_tenant_payment_details(request, email):
             ).order_by('-id').first()
            
             if prev_p:
-                rent = prev_p.amount
+                rent = float(prev_p.amount or 0)
             else:
                 # 2. Heuristic: Find other tenants who joined this same property
                 # and see what their rent is in the allotment tables.
@@ -1648,9 +1654,16 @@ def get_tenant_payment_details(request, email):
                
                 found_rent = 0
                 for req in other_requests:
+                    try:
+                        if not req.tenant or not req.tenant.email:
+                            continue
+                        other_tenant_email = req.tenant.email
+                    except Exception:
+                        continue
+ 
                     # Check each bed table for this other tenant
                     for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
-                        other_record = table.objects.filter(email__iexact=req.tenant.email, owner_email__iexact=owner.email).first()
+                        other_record = table.objects.filter(email__iexact=other_tenant_email, owner_email__iexact=owner.email).first()
                         if other_record and other_record.rent:
                             found_rent = float(other_record.rent)
                             break
@@ -1666,7 +1679,7 @@ def get_tenant_payment_details(request, email):
                         property_name=request_obj.property_name
                     ).order_by('-id').first()
                     if any_p:
-                        rent = any_p.amount
+                        rent = float(any_p.amount or 0)
                     else:
                         # If still 0, maybe use a default or log it
                         print(f"   [BACKEND] No rent found for property: {request_obj.property_name}")
@@ -1749,8 +1762,20 @@ def get_tenant_payment_details(request, email):
             owner_email__iexact=owner.email
         ).order_by('-created_at').first()
  
-        return Response({
+        owner_issue = Issue.objects.filter(
+            tenant=tenant,
+            owner=owner,
+            status='Pending'
+        ).order_by('-id').first()
  
+        qr_code_url = None
+        if bank_details and bank_details.qr_code:
+            try:
+                qr_code_url = request.build_absolute_uri(bank_details.qr_code.url)
+            except Exception as qr_err:
+                print("QR code URL generation failed or file missing:", qr_err)
+ 
+        response_data = {
             "ownerName":
                 owner.name if owner.name
                 else "Owner",
@@ -1764,13 +1789,17 @@ def get_tenant_payment_details(request, email):
  
             "bankName":
                 bank_details.bankName
-                if bank_details.bankName
+                if bank_details and bank_details.bankName
                 else "N/A",
  
             "upiId":
                 bank_details.upi_id
-                if bank_details.upi_id
-                else "",
+                if bank_details and bank_details.upi_id
+                else owner.phone,
+               
+            "ownerPhone": owner.phone,
+           
+            "qrCode": qr_code_url,
  
             "propertyName":
                 request_obj.property_name
@@ -1800,7 +1829,17 @@ def get_tenant_payment_details(request, email):
  
             "lastPaymentRef": last_p.txn_ref if last_p else None
  
-        })
+        }
+ 
+        if owner_issue:
+            response_data['ownerIssue'] = {
+                "id": owner_issue.id,
+                "title": owner_issue.title,
+                "message": owner_issue.title,
+                "details": owner_issue.description
+            }
+ 
+        return Response(response_data)
  
     except Tenent.DoesNotExist:
  
@@ -1814,10 +1853,9 @@ def get_tenant_payment_details(request, email):
  
     except Exception as e:
  
-        print(
-            "PAYMENT DETAILS ERROR:",
-            str(e)
-        )
+        print("PAYMENT DETAILS ERROR:", str(e))
+        import traceback
+        traceback.print_exc()
  
         return Response(
             {
@@ -1864,6 +1902,7 @@ def owner_admin_list(request):
  
  
  
+ 
 @api_view(['GET'])
 def get_owner_full_details(request, email):
     try:
@@ -1900,6 +1939,8 @@ def get_owner_full_details(request, email):
         return urls
  
     # ================= OWNER BASIC DETAILS =================
+    bank = BankDetails.objects.filter(owner=owner).first()
+   
     step1 = {
         "id": owner.id,
         "name": owner.name if owner.name else "",
@@ -1909,6 +1950,9 @@ def get_owner_full_details(request, email):
         "owner_img_field": build_file_url(
             getattr(owner, 'owner_img_field', None)
         ),
+        "upiId": bank.upi_id if bank and bank.upi_id else "",
+        "phoneNumber": owner.phone if owner.phone else "",
+        "qrCode": build_file_url(bank.qr_code) if bank and hasattr(bank, 'qr_code') else None,
     }
  
     property_type = None
@@ -2076,6 +2120,8 @@ def get_owner_full_details(request, email):
     }
  
     return Response(response_data, status=status.HTTP_200_OK)
+ 
+ 
  
 
 @api_view(['PATCH'])
@@ -2491,20 +2537,21 @@ def tenant_notifications(request, phone):
 
     return Response(data)
 
+ 
 @api_view(['POST'])
 def create_issue(request):
     data = request.data
-    files = request.FILES 
+    files = request.FILES
     try:
         tenant_id = data.get("tenant_id")
         email = data.get("email")
-
+ 
         tenant = None
-        if tenant_id: 
+        if tenant_id:
             tenant = Tenent.objects.get(id=tenant_id)
         elif email:
             tenant = Tenent.objects.get(email=email)
-        
+       
         if not tenant:
             return Response({"error": "Tenant not found"}, status=404)
         if not tenant.owner:
@@ -2523,7 +2570,7 @@ def create_issue(request):
             status="Pending",
             image=image
         )
-
+ 
         # Create Notification in DB
         notification = Notification.objects.create(
             recipient_email=owner.email,
@@ -2532,12 +2579,12 @@ def create_issue(request):
             type="ISSUE",
             related_id=issue.id
         )
-
+ 
         # Send WebSocket notification to owner
         try:
             channel_layer = get_channel_layer()
             sanitized_email = owner.email.replace("@", "_").replace(".", "_")
-            
+           
             for group in [f"owner_status_{sanitized_email}", f"user_notifications_{sanitized_email}"]:
                 async_to_sync(channel_layer.group_send)(
                     group,
@@ -2556,38 +2603,38 @@ def create_issue(request):
                 )
         except Exception as e:
             print(f"WS Issue Notification Error: {e}")
-
+ 
         return Response({"message": "Issue created successfully"}, status=201)
-
     except Tenent.DoesNotExist:
         return Response({"error": "Tenant not found"}, status=404)
     except Exception as e:
         print("Create Issue Error:", e)
         return Response({"error": str(e)}, status=400)
-    
-
+   
+ 
 @api_view(['GET'])
 def tenant_issues(request, email):
     try:
         tenant = Tenent.objects.get(email=email)
     except Tenent.DoesNotExist:
         return Response({"error": "Tenant not found"}, status=400)
-
-    issues = Issue.objects.filter(tenant=tenant).order_by('-created_at')
+ 
+    # Exclude notifications/reminders that were mistakenly saved as Issues
+    issues = Issue.objects.filter(tenant=tenant).exclude(title__icontains='Reminder').order_by('-created_at')
     serializer = IssueSerializer(issues, many=True)
     return Response(serializer.data)
-
-
+ 
+ 
 @api_view(['GET'])
 def owner_issues(request, email):
     try:
         owner = Owners.objects.get(email=email)
     except Owners.DoesNotExist:
         return Response({"error": "Owner not found"}, status=404)
-
-    # ✅ Only this owner's issues
-    issues = Issue.objects.filter(owner=owner).order_by('-created_at')
-
+ 
+    # ✅ Only this owner's issues, exclude notifications/reminders
+    issues = Issue.objects.filter(owner=owner).exclude(title__icontains='Reminder').order_by('-created_at')
+ 
     data = []
     for i in issues:
         data.append({
@@ -2602,67 +2649,67 @@ def owner_issues(request, email):
             "owner_comment": i.owner_comment,
             "date": i.created_at
         })
-
+ 
     return Response(data)
-
+ 
 @api_view(['PATCH'])
 def update_issue_status(request, issue_id):
     try:
         issue = Issue.objects.get(id=issue_id)
     except Issue.DoesNotExist:
         return Response({"error": "Issue not found"}, status=404)
-
+ 
     status_value = request.data.get("status")
-
+ 
     if status_value not in ["Pending", "In Progress", "Completed"]:
         return Response({"error": "Invalid status"}, status=400)
-
+ 
     issue.status = status_value
     issue.save()
-
+ 
     return Response({"message": "Status updated"})
-
-
+ 
+ 
 # @api_view(['PATCH'])
 # def update_issue_comment(request, issue_id):
 #     try:
 #         issue = Issue.objects.get(id=issue_id)
 #     except Issue.DoesNotExist:
 #         return Response({"error": "Issue not found"}, status=404)
-
+ 
 #     comment = request.data.get("owner_comment")
-
+ 
 #     issue.owner_comment = comment
 #     issue.save()
-
+ 
 #     return Response({"message": "Comment updated"})
-
-
+ 
+ 
 @api_view(['PATCH'])
 def update_issue_comment(request, issue_id):
     try:
         issue = Issue.objects.get(id=issue_id)
     except Issue.DoesNotExist:
         return Response({"error": "Issue not found"}, status=404)
-
+ 
     print("DATA:", request.data)  # 🔍 MUST PRINT
-
+ 
     comment = request.data.get("owner_comment")
-
+ 
     if not comment:
         return Response({"error": "Comment required"}, status=400)
-
+ 
     issue.owner_comment = comment
     issue.save()
-
+ 
     return Response({
         "message": "Comment updated successfully",
         "owner_comment": issue.owner_comment
     }, status=200)
-
-
-
-
+ 
+ 
+ 
+ 
 @api_view(['DELETE'])
 def delete_issue(request, issue_id):
     try:
@@ -2672,29 +2719,32 @@ def delete_issue(request, issue_id):
  
     issue.delete()
     return Response({"message": "Issue deleted successfully"}, status=200)
-
-
-
+ 
+ 
+ 
 @api_view(['PATCH'])
 def update_issue(request, id):
     try:
         issue = Issue.objects.get(id=id)
     except Issue.DoesNotExist:
         return Response({"error": "Issue not found"}, status=404)
-
+ 
     data = request.data.copy()
-
+ 
     # ✅ handle image manually
     if 'image' in request.FILES:
         issue.image = request.FILES['image']
-
+ 
     serializer = IssueSerializer(issue, data=data, partial=True)
-
+ 
     if serializer.is_valid():
         serializer.save()
         return Response({"message": "Issue updated successfully"})
-
+ 
     return Response(serializer.errors, status=400)
+ 
+ 
+ 
 
 
 from django.db.models import Q
@@ -2949,10 +2999,20 @@ def create_payment(request):
     """
     try:
         data = request.data
-
+ 
+        tenant_email = data.get('tenant_email', '').strip().lower()
+        tenant_name = data.get('tenant_name')
+       
+        if not tenant_name:
+            tenant_obj = Tenent.objects.filter(email__iexact=tenant_email).first()
+            if tenant_obj:
+                tenant_name = tenant_obj.name
+            else:
+                tenant_name = tenant_email.split('@')[0] if tenant_email else "Unknown"
+ 
         payment = Payment.objects.create(
-            tenant_email=data.get('tenant_email', '').strip().lower(),
-            tenant_name=data.get('tenant_name'),
+            tenant_email=tenant_email,
+            tenant_name=tenant_name,
             owner_email=data.get('owner_email'),
             owner_name=data.get('owner_name'),
             property_name=data.get('property_name'),
@@ -2961,36 +3021,36 @@ def create_payment(request):
             txn_ref=data.get('txn_ref'),
             status='PENDING'
         )
-
+ 
         return Response({
             "message": "Payment recorded successfully",
             "txnRef": payment.txn_ref
         }, status=status.HTTP_201_CREATED)
-
+ 
     except Exception as e:
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-    
+ 
+ 
+   
 @api_view(['GET'])
 def check_payment_status(request, txn_ref):
     try:
         payment = Payment.objects.get(txn_ref=txn_ref)
-
+ 
         return Response({
             "status": payment.status,
             "amount": payment.amount
         })
-
+ 
     except Payment.DoesNotExist:
         return Response({"error": "Payment not found"}, status=404)
-    
+   
 @api_view(['POST'])
 def update_payment_status(request):
     try:
         txn_ref = request.data.get('txn_ref')
         status_value = request.data.get('status')  # SUCCESS / FAILED
-
+ 
         try:
             payment = Payment.objects.get(txn_ref=txn_ref)
             payment.status = status_value
@@ -3001,14 +3061,14 @@ def update_payment_status(request):
                 try:
                     req_id = txn_ref.split("-")[1]
                     req = JoinRequest.objects.get(id=req_id)
-                    
+                   
                     # Create the real payment record now
                     # We need to find the rent again
                     tenant_email = req.tenant.email
                     tenant_phone = (req.tenant.phone or "").strip()
                     owner_email = req.owner.email
                     rent_amount = 0
-                    
+                   
                     for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
                         record = table.objects.filter(
                             (Q(email__iexact=tenant_email) | Q(phone__iexact=tenant_phone)),
@@ -3017,7 +3077,7 @@ def update_payment_status(request):
                         if record and record.rent:
                             rent_amount = record.rent
                             break
-                    
+                   
                     payment = Payment.objects.create(
                         tenant_email=tenant_email,
                         tenant_name=req.tenant.name or tenant_email.split('@')[0],
@@ -3033,7 +3093,7 @@ def update_payment_status(request):
                     return Response({"error": f"Could not create payment from virtual record: {str(ex)}"}, status=400)
             else:
                 return Response({"error": "Payment not found"}, status=404)
-
+ 
         # If payment is SUCCESS, send notification
         if status_value == 'SUCCESS':
             # Create Notification in DB
@@ -3044,12 +3104,12 @@ def update_payment_status(request):
                 type="PAYMENT",
                 related_id=payment.id
             )
-
+ 
             # Send WebSocket notification to owner
             try:
                 channel_layer = get_channel_layer()
                 sanitized_email = payment.owner_email.replace("@", "_").replace(".", "_")
-                
+               
                 for group in [f"owner_status_{sanitized_email}", f"user_notifications_{sanitized_email}"]:
                     async_to_sync(channel_layer.group_send)(
                         group,
@@ -3070,12 +3130,12 @@ def update_payment_status(request):
                     )
             except Exception as e:
                 print(f"WS Payment Notification Error: {e}")
-
+ 
         return Response({"message": "Payment status updated"})
-
+ 
     except Exception as e:
         return Response({"error": str(e)}, status=500)
-
+ 
 @api_view(['GET'])
 def get_owner_payments(request, email):
     """
@@ -3084,70 +3144,86 @@ def get_owner_payments(request, email):
     try:
         # 1. Get actual payment records
         payments = list(Payment.objects.filter(owner_email__iexact=email).order_by('-created_at'))
-        
+       
         # 2. Get active tenants (accepted or allotted)
         active_requests = JoinRequest.objects.filter(
             owner__email__iexact=email,
             status__in=['accepted', 'allotted']
         )
-        
+       
         # Track which tenants already have a payment record (to avoid duplicates)
-        paid_tenant_emails = {p.tenant_email.lower() for p in payments}
-        
+        paid_tenant_emails = {p.tenant_email.lower() for p in payments if p.tenant_email}
+       
         # 3. Add "virtual" pending records for active tenants who haven't initiated a payment
         for req in active_requests:
-            tenant_email = req.tenant.email.lower()
-            if tenant_email not in paid_tenant_emails:
-                # We need to find the rent for this tenant
-                rent_amount = 0
-                tenant_phone = (req.tenant.phone or "").strip()
-                
-                # Check tables for rent
-                for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
-                    record = table.objects.filter(
-                        (Q(email__iexact=tenant_email) | Q(phone__iexact=tenant_phone)),
-                        owner_email__iexact=email
-                    ).order_by('-id').first()
-                    if record and record.rent:
-                        rent_amount = record.rent
-                        break
-                
-                # Create a synthetic Payment object (not saved to DB)
-                virtual_payment = Payment(
-                    tenant_email=req.tenant.email,
-                    tenant_name=req.tenant.name or tenant_email.split('@')[0],
-                    owner_email=email,
-                    owner_name=req.owner.name,
-                    property_name=req.property_name,
-                    upi_id="",
-                    amount=rent_amount,
-                    txn_ref=f"PEND-{req.id}", # Synthetic ref
-                    status='PENDING',
-                    created_at=req.created_at # Use request date or now
-                )
-                payments.append(virtual_payment)
-        
+            try:
+                if not req.tenant or not req.tenant.email:
+                    continue
+                tenant_email = req.tenant.email.lower()
+                if tenant_email not in paid_tenant_emails:
+                    # We need to find the rent for this tenant
+                    rent_amount = 0
+                    tenant_phone = (req.tenant.phone or "").strip()
+                   
+                    # Check tables for rent
+                    for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
+                        record = table.objects.filter(
+                            (Q(email__iexact=tenant_email) | Q(phone__iexact=tenant_phone)),
+                            owner_email__iexact=email
+                        ).order_by('-id').first()
+                        if record and record.rent:
+                            rent_amount = float(record.rent)
+                            break
+                   
+                    try:
+                        owner_name = req.owner.name if (req.owner and req.owner.name) else "Owner"
+                    except Exception:
+                        owner_name = "Owner"
+                   
+                    created_at = req.created_at if req.created_at else timezone.now()
+                   
+                    # Create a synthetic Payment object (not saved to DB)
+                    virtual_payment = Payment(
+                        tenant_email=req.tenant.email,
+                        tenant_name=req.tenant.name or tenant_email.split('@')[0],
+                        owner_email=email,
+                        owner_name=owner_name,
+                        property_name=req.property_name or "Property",
+                        upi_id="",
+                        amount=rent_amount,
+                        txn_ref=f"PEND-{req.id}", # Synthetic ref
+                        status='PENDING',
+                        created_at=created_at # Use request date or now
+                    )
+                    payments.append(virtual_payment)
+            except Exception as loop_err:
+                print(f"Error building virtual payment for req {getattr(req, 'id', 'unknown')}: {loop_err}")
+       
         serializer = PaymentSerializer(payments, many=True)
         response_data = serializer.data
-        
+       
         # 4. Attach screenshot URLs
         for p_data in response_data:
             # First check if the Payment object itself has a screenshot (new behavior)
             payment_obj = Payment.objects.filter(txn_ref=p_data.get('txn_ref')).first()
             if payment_obj and payment_obj.payment_screenshot:
-                p_data['payment_screenshot'] = request.build_absolute_uri(payment_obj.payment_screenshot.url)
-                continue
-
+                try:
+                    p_data['payment_screenshot'] = request.build_absolute_uri(payment_obj.payment_screenshot.url)
+                    continue
+                except Exception as p_img_err:
+                    print("Payment screenshot URL generation failed:", p_img_err)
+                    p_data['payment_screenshot'] = None
+ 
             # Fallback: check screenshot URLs from tenant tables (old behavior)
             # ONLY fallback if it's not a cash payment attempt
             if p_data.get('txn_ref') and (p_data.get('txn_ref').startswith('CASH-') or p_data.get('txn_ref').startswith('PEND-')):
                 p_data['payment_screenshot'] = None
                 continue
-
+ 
             tenant_email = p_data.get('tenant_email')
             if not tenant_email:
                 continue
-                
+               
             screenshot_url = None
             for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
                 record = table.objects.filter(email__iexact=tenant_email, owner_email__iexact=email).order_by('-id').first()
@@ -3157,14 +3233,17 @@ def get_owner_payments(request, email):
                         break
                     except Exception:
                         pass
-            
+           
             p_data['payment_screenshot'] = screenshot_url
-
+ 
         return Response(response_data)
-        
+       
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
+ 
+    
 
 
 
@@ -3175,21 +3254,21 @@ def upload_payment_screenshot(request):
         email = request.data.get('email', '').strip().lower()
         screenshot = request.FILES.get('payment_screenshot')
         txn_ref = request.data.get('txn_ref')
-
+ 
         if not email:
             return Response({"error": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+ 
         if not screenshot:
             return Response({"error": "Screenshot is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+ 
         # 1. Try to find/create a Payment record
         payment = None
         if txn_ref:
             payment = Payment.objects.filter(txn_ref=txn_ref).first()
-        
+       
         if not payment:
             payment = Payment.objects.filter(tenant_email__iexact=email, status='PENDING').order_by('-created_at').first()
-
+ 
         if not payment:
             # Create a new payment record if one didn't exist
             tenant_obj = Tenent.objects.filter(email__iexact=email).first()
@@ -3206,18 +3285,18 @@ def upload_payment_screenshot(request):
                         txn_ref=txn_ref or f"PROOF-{int(timezone.now().timestamp())}",
                         status='PENDING'
                     )
-
+ 
         # 2. Save screenshot to Payment record
         if payment:
             payment.payment_screenshot = screenshot
             if request.data.get('amount'):
                 payment.amount = request.data.get('amount')
             payment.save()
-            
+           
             # 3. Also sync with Bed tables for backward compatibility
             for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
                 table.objects.filter(email__iexact=email).update(payment_screenshot=screenshot)
-
+ 
             # Create Notification and send WS event
             try:
                 owner_email = payment.owner_email
@@ -3228,10 +3307,10 @@ def upload_payment_screenshot(request):
                     type="PAYMENT",
                     related_id=payment.id
                 )
-
+ 
                 channel_layer = get_channel_layer()
                 sanitized_email = owner_email.replace("@", "_").replace(".", "_")
-                
+               
                 for group in [f"owner_status_{sanitized_email}", f"user_notifications_{sanitized_email}"]:
                     async_to_sync(channel_layer.group_send)(
                         group,
@@ -3250,19 +3329,19 @@ def upload_payment_screenshot(request):
                     )
             except Exception as ws_err:
                 print("WS Error (Screenshot):", ws_err)
-
+ 
             return Response({
                 "message": "Screenshot uploaded and payment record updated",
                 "image_url": request.build_absolute_uri(payment.payment_screenshot.url),
                 "txn_ref": payment.txn_ref
             }, status=status.HTTP_200_OK)
-
+ 
         return Response({"error": "No active request found to attach payment to."}, status=400)
-
+ 
     except Exception as e:
         print("Upload Screenshot Error:", e)
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
+ 
 @api_view(['POST'])
 def cash_payment(request):
     """
@@ -3272,46 +3351,47 @@ def cash_payment(request):
         email = request.data.get('email', '').strip().lower()
         amount = request.data.get('amount')
         property_name = request.data.get('propertyName')
-
+        description = request.data.get('description', '')
+ 
         if not email:
             return Response({"error": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+ 
         # 🚫 PREVENT DUPLICATE PAYMENTS FOR THE SAME MONTH
         current_month = timezone.now().month
         current_year = timezone.now().year
-        
+       
         existing_payment = Payment.objects.filter(
             tenant_email__iexact=email,
-            status__in=['PENDING', 'SUCCESS'],
+            status='SUCCESS',
             created_at__year=current_year,
             created_at__month=current_month
         ).exists()
-
+ 
         if existing_payment:
             return Response({
-                "error": "A payment for this month is already in progress or completed."
+                "error": "A payment for this month is already completed."
             }, status=status.HTTP_400_BAD_REQUEST)
-
+ 
         # Find or create a payment record
         payment = Payment.objects.filter(
-            tenant_email__iexact=email, 
+            tenant_email__iexact=email,
             status='PENDING'
         ).order_by('-created_at').first()
-
+ 
         if not payment:
             # Try to find their details to create a record
             tenant_obj = Tenent.objects.filter(email__iexact=email).first()
             if not tenant_obj:
                 return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
-            
+           
             latest_req = JoinRequest.objects.filter(
                 tenant__email__iexact=email,
                 status__in=['accepted', 'allotted']
             ).order_by('-id').first()
-
+ 
             if not latest_req:
                 return Response({"error": "No active property found for this tenant"}, status=status.HTTP_404_NOT_FOUND)
-
+ 
             payment = Payment.objects.create(
                 tenant_email=email,
                 tenant_name=tenant_obj.name or email.split('@')[0],
@@ -3320,21 +3400,25 @@ def cash_payment(request):
                 property_name=latest_req.property_name,
                 amount=amount or 0,
                 txn_ref=f"CASH-{int(timezone.now().timestamp())}",
-                status='PENDING'
+                status='PENDING',
+                description=description
             )
         # 🗑️ CLEAR OLD SCREENSHOTS from allotment records
-        # This prevents the owner dashboard from showing a previous month's UPI 
+        # This prevents the owner dashboard from showing a previous month's UPI
         # screenshot for a new cash payment attempt.
         for table in [TenantBeds, ApartmentTenantBeds, CommercialTenantBeds]:
             table.objects.filter(email__iexact=email).update(payment_screenshot=None)
-
+ 
         # Clear screenshot on the payment record itself if it exists (just in case)
         if payment:
             payment.payment_screenshot = None
+            payment.description = description
             if amount:
                 payment.amount = amount
+            if not payment.txn_ref.startswith('CASH-'):
+                payment.txn_ref = f"CASH-{int(timezone.now().timestamp())}"
             payment.save()
-
+ 
             # Create Notification and send WS event
             try:
                 owner_email = payment.owner_email
@@ -3345,10 +3429,10 @@ def cash_payment(request):
                     type="PAYMENT",
                     related_id=payment.id
                 )
-
+ 
                 channel_layer = get_channel_layer()
                 sanitized_email = owner_email.replace("@", "_").replace(".", "_")
-                
+               
                 for group in [f"owner_status_{sanitized_email}", f"user_notifications_{sanitized_email}"]:
                     async_to_sync(channel_layer.group_send)(
                         group,
@@ -3367,12 +3451,13 @@ def cash_payment(request):
                     )
             except Exception as ws_err:
                 print("WS Error (Cash):", ws_err)
-
+ 
         return Response({"message": "Cash payment confirmation sent"}, status=status.HTTP_200_OK)
-
+ 
     except Exception as e:
         print("Cash Payment Error:", e)
         return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+ 
 
 @api_view(['POST'])
 def send_owner_notification(request):

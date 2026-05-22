@@ -6,6 +6,7 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import OwnerHomeScreen from "../screens/owner/OwnerHomeScreen";
 import OwnerIssuesScreen from "../screens/owner/OwnerIssuesScreen";
@@ -21,6 +22,7 @@ const Tab = createBottomTabNavigator();
 
 export default function OwnerNavigation({ route, navigation }) {
   const { t } = useLanguage();
+  const insets = useSafeAreaInsets();
   const { requests } = useContext(BookingContext);
   const pendingCount = requests.filter((r) => r.status === "pending").length;
 
@@ -101,8 +103,8 @@ export default function OwnerNavigation({ route, navigation }) {
           },
           tabBarStyle: {
             backgroundColor: "#ffffff",
-            height: Platform.OS === "ios" ? 84 : 64,
-            paddingBottom: Platform.OS === "ios" ? 24 : 10,
+            height: Platform.OS === "ios" ? 84 : 64 + insets.bottom,
+            paddingBottom: Platform.OS === "ios" ? 24 : 10 + insets.bottom,
             paddingTop: 8,
             shadowColor: "#000",
             shadowOpacity: 0.05,

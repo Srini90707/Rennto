@@ -762,14 +762,14 @@
 //   //     }
 
 //   //     const response = await fetch(
-//   //       "http://192.168.1.5:8000/api/tenentbeds/",
+//   //       "http://192.168.1.49:8000/api/tenentbeds/",
 //   //       {
 //   //         method: "POST",
 //   //         body: formData,
 //   //       }
 //   //     );
 //   // const res1 = await fetch(
-//   //       "http://192.168.1.5:8000/api/apartmentbeds/",
+//   //       "http://192.168.1.49:8000/api/apartmentbeds/",
 //   //        {
 //   //         method: "POST",
 //   //         body: formData,
@@ -2432,6 +2432,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -2537,7 +2538,6 @@ export default function BuildingScreen({ route }) {
   const [tenantsExpanded, setTenantsExpanded] = useState(true);
   const [selectedSection, setSelectedSection] = useState(null);
   const [pendingAllotment, setPendingAllotment] = useState(null);
-  const [editingTenant, setEditingTenant] = useState(null);
   const onPinchStateChange = (e) => {
     if (e.nativeEvent.state === State.END) {
       setPreviewScale((prev) => Math.min(3, Math.max(1, prev)));
@@ -2712,6 +2712,15 @@ export default function BuildingScreen({ route }) {
       setIdPreviewVisible(false);
     }
   }, [modalVisible]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+    isManualScroll.current = true;
+    sliderRef.current?.scrollTo({ x: 0, animated: true });
+    setTimeout(() => {
+      isManualScroll.current = false;
+    }, 350);
+  }, [filterMode]);
   const makeRooms = (n) =>
     Array.from(
       { length: n === 1 ? 15 : 4 },
@@ -2818,7 +2827,7 @@ export default function BuildingScreen({ route }) {
           return {
             floor: `Floor ${f.floorNo}`,
             units: (f.flats || []).map((fl, idx) => ({
-              label: `${f.floorNo}${String(idx + 1).padStart(2, "0")}`,
+              label: fl.flatNo ? String(fl.flatNo) : `${f.floorNo}${String(idx + 1).padStart(2, "0")}`,
               type: fl?.bhk ? `${fl.bhk} BHK` : "Not Assigned",
             })),
           };
@@ -2855,6 +2864,16 @@ export default function BuildingScreen({ route }) {
       : apartmentCounts[key] ?? 0; // ✅ apartment + commercial
   };
 
+  const filteredFloors = dynamicFloors.filter((f) => {
+    if (filterMode === "occupied") {
+      return (f.units || []).some((u) => isOccupied(f.floor, u.label));
+    }
+    if (filterMode === "empty") {
+      return (f.units || []).some((u) => !isOccupied(f.floor, u.label));
+    }
+    return true;
+  });
+
   const getTileColor = (floorLabel, unitLabel) => {
     const c = getCount(floorLabel, unitLabel);
 
@@ -2863,7 +2882,8 @@ export default function BuildingScreen({ route }) {
     if (filterMode === null) return "#c0b4f3";       // light violet
 
     if (c === 0) return "#f28f8f";     // empty
-    if (c >= 4) return "#aaf8c5";      // full
+    const totalBeds = stayType === "hostel" ? getTotalBeds(floorLabel, unitLabel) : 1;
+    if (c >= totalBeds) return "#aaf8c5";      // full
     return "#FEF3C7";                  // partial light yellow
   };
   const handleSelectFloor = (idx) => {
@@ -2926,99 +2946,71 @@ export default function BuildingScreen({ route }) {
       ).length,
     0
   );
- const handleSave = async (row, idx) => {
-  try {
-    const vv = rowEditValues[idx] || {};
+  const handleSave = async (row, idx) => {
+    try {
+      const vv = rowEditValues[idx] || {};
 
-    const propertyType = stayType?.trim().toLowerCase();
+      const propertyType = stayType?.trim().toLowerCase(); // ✅ FIXED
 
-    // ✅ USE ID INSTEAD OF PHONE
-    const tenantId = row.id;
+      const phone = vv.phone || row.phone;
+      console.log("FINAL TYPE:", propertyType);
+      console.log("FINAL URL:", url);
+      let url = "";
 
-    let url = "";
+      if (propertyType === "hostel") {
+        url = `${BASE_URL}/api/updatehostel/${phone}/`;
+      }
+      else if (propertyType === "apartment") {
+        url = `${BASE_URL}/api/updateapartment/${phone}/`;
+      }
+      else if (propertyType === "commercial") {
+        url = `${BASE_URL}/api/updatecommercial/${phone}/`;
+      }
+      else {
+        alert(`Invalid property type: "${propertyType}"`);
+        console.log("DEBUG stayType:", stayType);
+        return;
+      }
 
-    if (propertyType === "hostel") {
-      url = `${BASE_URL}/api/updatehostel/${tenantId}/`;
+      const rawPayload = { ...row, ...vv };
+
+      const payload = {
+        name: rawPayload.name,
+        phone: rawPayload.phone,
+        email: rawPayload.email,
+        bed: Number(rawPayload.bed),
+        floor: rawPayload.floor ? Number(rawPayload.floor) : null,
+        roomno: rawPayload.roomno ? Number(rawPayload.roomno) : null,
+        rent: rawPayload.rent ? Number(rawPayload.rent) : 0,
+        checkIn: rawPayload.checkIn,
+        checkOut: rawPayload.checkOut,
+      };
+
+      console.log("FINAL URL:", url);
+      console.log("PAYLOAD:", payload);
+
+      const response = await fetch(url, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await response.json();
+      console.log("BACKEND ERROR:", data);
+
+      if (!response.ok) {
+        throw new Error(data.message || "Something went wrong");
+      }
+
+      alert("Saved successfully ✅");
+
+    } catch (error) {
+      console.error(error);
+      alert("Save failed ❌");
     }
-    else if (propertyType === "apartment") {
-      url = `${BASE_URL}/api/updateapartment/${tenantId}/`;
-    }
-    else if (propertyType === "commercial") {
-      url = `${BASE_URL}/api/updatecommercial/${tenantId}/`;
-    }
-    else {
-      alert(`Invalid property type: "${propertyType}"`);
-      return;
-    }
-
-    const rawPayload = {
-      ...row,
-      ...vv,
-    };
-
-    // ✅ COMMON PAYLOAD
-    const payload = {
-      name: rawPayload.name,
-      phone: rawPayload.phone,
-      email: rawPayload.email,
-
-      bed: rawPayload.bed
-        ? Number(rawPayload.bed)
-        : 0,
-
-      floor: rawPayload.floor
-        ? Number(rawPayload.floor)
-        : null,
-
-      rent: rawPayload.rent
-        ? Number(rawPayload.rent)
-        : 0,
-
-      checkIn: rawPayload.checkIn,
-      checkOut: rawPayload.checkOut,
-    };
-
-    // ✅ TYPE BASED FIELDS
-    if (propertyType === "hostel") {
-      payload.roomno = rawPayload.roomno
-        ? Number(rawPayload.roomno)
-        : null;
-    }
-
-    if (propertyType === "apartment") {
-      payload.flatno = rawPayload.flatno;
-    }
-
-    if (propertyType === "commercial") {
-      payload.sectionNo = rawPayload.sectionNo;
-    }
-
-    console.log("FINAL URL:", url);
-    console.log("PAYLOAD:", payload);
-
-    const response = await fetch(url, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await response.json();
-
-    console.log("RESPONSE:", data);
-
-    if (!response.ok) {
-      throw new Error(data.error || "Something went wrong");
-    }
-
-    alert("Saved successfully ✅");
-
-  } catch (error) {
-    console.error("SAVE ERROR:", error);
-    alert("Save failed ❌");
-  }
-};
+  };
   const emptyRooms = totalRooms - occupiedRooms;
   // const openTenantModal = (floorLabel, room) => {
   //   setSelectedFloor(floorLabel);
@@ -3029,9 +3021,6 @@ export default function BuildingScreen({ route }) {
 
     setSelectedFloor(String(floorLabel || ""));
     setSelectedRoom(String(room || ""));
-
-    setEditingTenant(null);
-    setIdOpenUri("");
 
     const current = getCount(floorLabel, room);
     setBedNumber(Math.min(4, current + 1));
@@ -3126,7 +3115,7 @@ export default function BuildingScreen({ route }) {
       idUri: idOpenUri || idProofUri,
     };
 
-    if (stayType === "apartment") {
+    if (stayType === "apartment" || stayType === "commercial") {
       setApartments((prev) => {
         const list = prev[key] ?? [];
         return {
@@ -3249,14 +3238,14 @@ export default function BuildingScreen({ route }) {
   //     }
 
   //     const response = await fetch(
-  //       "http://192.168.1.5:8000/api/tenentbeds/",
+  //       "http://192.168.1.49:8000/api/tenentbeds/",
   //       {
   //         method: "POST",
   //         body: formData,
   //       }
   //     );
   // const res1 = await fetch(
-  //       "http://192.168.1.5:8000/api/apartmentbeds/",
+  //       "http://192.168.1.49:8000/api/apartmentbeds/",
   //        {
   //         method: "POST",
   //         body: formData,
@@ -3283,6 +3272,8 @@ export default function BuildingScreen({ route }) {
       formData.append("checkIn", checkIn);
       formData.append("checkOut", checkOut);
 
+
+
       const floorNumber = selectedFloor
         ? parseInt(selectedFloor.toString().replace("Floor ", ""))
         : null;
@@ -3298,9 +3289,11 @@ export default function BuildingScreen({ route }) {
       else if (stayType === "apartment") {
         formData.append("flatno", selectedRoom);
       }
+
       else if (stayType === "commercial") {
         formData.append("sectionNo", selectedRoom); // ✅ correct
       }
+
 
       formData.append("owner_email", ownerEmail);
 
@@ -3312,80 +3305,52 @@ export default function BuildingScreen({ route }) {
         });
       }
 
-      // 🔥 SELECT API & METHOD BASED ON ADD VS EDIT
+      // 🔥 SELECT API BASED ON TYPE
       let url = "";
-      let method = "POST";
 
-      const type =
-        stayType === "hostel"
-          ? "hostel"
-          : stayType === "apartment"
-          ? "apartment"
-          : "commercial";
+      if (stayType === "hostel") {
+        url = `${BASE_URL}/api/tenentbeds/`;
+      }
+      else if (stayType === "apartment") {
 
-      if (editingTenant) {
-        method = "PATCH";
-        url = `${BASE_URL}/api/update${type}/${editingTenant.id}/`;
-      } else {
-        method = "POST";
-        if (stayType === "hostel") {
-          url = `${BASE_URL}/api/tenentbeds/`;
-        }
-        else if (stayType === "apartment") {
-          url = `${BASE_URL}/api/apartmentbeds/`;
-        }
-        else if (stayType === "commercial") {
-          url = `${BASE_URL}/api/commercialbeds/`;
-        }
+        url = `${BASE_URL}/api/apartmentbeds/`;
+      }
+      else if (stayType === "commercial") {
+        url = `${BASE_URL}/api/commercialbeds/`; // or your commercial API
       }
 
-      console.log(`🚀 Hitting API (${method}):`, url);
+      console.log("🚀 Hitting API:", url);
 
+      // ✅ ONLY ONE API CALL
       const response = await fetch(url, {
-        method: method,
+        method: "POST",
         body: formData,
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        console.log("Tenant saved successfully:", data);
-        alert(editingTenant ? "Tenant updated successfully" : "Tenant registered successfully");
+      const data = await response.json();
+      console.log("Tenant saved:", data);
 
-        if (pendingAllotment?.requestId) {
-          try {
-            await fetch(`${BASE_URL}/api/update_request_status/`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                id: pendingAllotment.requestId,
-                status: "accepted",
-              }),
-            });
-          } catch (err) {
-            console.error("Error updating request status:", err);
-          }
+      if (pendingAllotment?.requestId) {
+        try {
+          await fetch(`${BASE_URL}/api/update_request_status/`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: pendingAllotment.requestId,
+              status: "accepted",
+            }),
+          });
+        } catch (err) {
+          console.error("Error updating request status:", err);
         }
+      }
 
-        // Trigger refetch of full database state
-        setRefreshTrigger((prev) => prev + 1);
+      addTenant();
+      setRefreshTrigger((prev) => prev + 1);
 
-        // Reset all states
-        setIdProofFile("");
-        setIdProofUri("");
-        setIdOpenUri("");
-        setIdPreviewVisible(false);
-        setShowBottomViewId(false);
-        setModalVisible(false);
-        setEditingTenant(null);
-
-        if (pendingAllotment) {
-          setPendingAllotment(null);
-          navigation.navigate("OwnerNotificationScreen", { email });
-        }
-      } else {
-        const errData = await response.json();
-        console.log("SAVE ERROR:", errData);
-        alert("Failed to save tenant. Please check inputs.");
+      if (pendingAllotment) {
+        setPendingAllotment(null);
+        navigation.navigate("OwnerNotificationScreen", { email });
       }
     } catch (error) {
       console.log("Error saving tenant:", error);
@@ -3393,84 +3358,67 @@ export default function BuildingScreen({ route }) {
   };
 
   const deleteTenant = (tenant) => {
-  Alert.alert(
-    "Remove Tenant",
-    `Are you sure you want to remove ${tenant.name} from this room?`,
-    [
-      { text: "Cancel", style: "cancel" },
-
-      {
-        text: "Delete",
-        style: "destructive",
-
-        onPress: async () => {
-
-          const type =
-            stayType === "hostel"
-              ? "hostel"
-              : stayType === "apartment"
-              ? "apartment"
-              : "commercial";
-
-          const endpoint = `delete${type}`;
-
-          // ✅ USE ID
-          const tenantId = tenant.id;
-
-          console.log("DELETE TENANT ID:", tenantId);
-
-          try {
-
-            const res = await fetch(
-              `${BASE_URL}/api/${endpoint}/${tenantId}/`,
-              {
+    Alert.alert(
+      "Remove Tenant",
+      `Are you sure you want to remove ${tenant.name} from this room?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const type = stayType === "hostel" ? "hostel" : stayType === "apartment" ? "apartment" : "commercial";
+            const endpoint = `delete${type}`;
+            try {
+              const res = await fetch(`${BASE_URL}/api/${endpoint}/${tenant.phone}/`, {
                 method: "DELETE",
+              });
+              if (res.ok) {
+                alert("Tenant removed successfully");
+                setRefreshTrigger((prev) => prev + 1);
+                setTenantsListModalVisible(false);
+              } else {
+                alert("Failed to remove tenant");
               }
-            );
-
-            if (res.ok) {
-
-              alert("Tenant removed successfully");
-
-              setRefreshTrigger((prev) => prev + 1);
-
-              setTenantsListModalVisible(false);
-
-            } else {
-
-              const data = await res.json();
-
-              console.log("DELETE ERROR:", data);
-
-              alert("Failed to remove tenant");
+            } catch (err) {
+              console.error("Delete Error:", err);
             }
-
-          } catch (err) {
-
-            console.error("Delete Error:", err);
-          }
+          },
         },
-      },
-    ]
-  );
-};
+      ]
+    );
+  };
 
   const editTenant = (tenant) => {
-    setTenantName(tenant.name);
-    setContactNumber(tenant.phone);
-    setTenantEmail(tenant.email || "");
-    setMonthlyRent(String(tenant.rent || ""));
-    setCheckIn(tenant.checkIn || "");
-    setCheckOut(tenant.checkOut || "");
-    setBedNumber(tenant.bed || 1);
-    setIdOpenUri(tenant.idUri || "");
-    setEditingTenant(tenant);
-
     setTenantsListModalVisible(false);
-    setModalVisible(true);
+    
+    // Determine floor label
+    let floorLabel = selectedFloor;
+    if (tenant.floorName) {
+      floorLabel = tenant.floorName;
+    } else if (tenant.floor) {
+      floorLabel = String(tenant.floor).startsWith("Floor ") ? String(tenant.floor) : `Floor ${tenant.floor}`;
+    }
+    
+    // Determine room/unit label
+    let roomLabel = selectedRoom;
+    if (tenant.roomLabel) {
+      roomLabel = tenant.roomLabel;
+    } else if (tenant.roomno) {
+      roomLabel = String(tenant.roomno);
+    } else if (tenant.flatno) {
+      roomLabel = String(tenant.flatno);
+    } else if (tenant.sectionNo) {
+      roomLabel = String(tenant.sectionNo);
+    }
+    
+    const totalBeds = getTotalBeds(floorLabel, roomLabel);
+    
+    navigation.navigate("OwnerEditTenantScreen", { tenant, stayType, totalBeds });
   };
   return (
     <View style={{ flex: 1, backgroundColor: "#F8F8FC" }}>
+      <StatusBar hidden={true} />
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: 30 }}
@@ -3540,7 +3488,18 @@ export default function BuildingScreen({ route }) {
           {/* Card 1: Total Rooms */}
           <TouchableOpacity
             onPress={() => setFilterMode(null)}
-            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            style={[
+              styles.statsCardPremium,
+              { backgroundColor: "#FFF" },
+              filterMode === null && {
+                backgroundColor: "#F5F3FF",
+                borderColor: "#cbbce4ff",
+                shadowColor: "#6C2BD9",
+                shadowOpacity: 0.25,
+                shadowRadius: 12,
+                elevation: 6,
+              },
+            ]}
             activeOpacity={0.7}
           >
             <View style={[styles.statsIconBox, { backgroundColor: "rgba(108, 43, 217, 0.1)" }]}>
@@ -3553,7 +3512,18 @@ export default function BuildingScreen({ route }) {
           {/* Card 2: Occupied */}
           <TouchableOpacity
             onPress={() => setFilterMode("occupied")}
-            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            style={[
+              styles.statsCardPremium,
+              { backgroundColor: "#FFF" },
+              filterMode === "occupied" && {
+                backgroundColor: "#F0FDF4",
+                borderColor: "#cfeedaff",
+                shadowColor: "#22C55E",
+                shadowOpacity: 0.25,
+                shadowRadius: 12,
+                elevation: 6,
+              },
+            ]}
             activeOpacity={0.7}
           >
             <View style={[styles.statsIconBox, { backgroundColor: "rgba(34, 197, 94, 0.1)" }]}>
@@ -3566,7 +3536,18 @@ export default function BuildingScreen({ route }) {
           {/* Card 3: Vacant */}
           <TouchableOpacity
             onPress={() => setFilterMode("empty")}
-            style={[styles.statsCardPremium, { backgroundColor: "#FFF" }]}
+            style={[
+              styles.statsCardPremium,
+              { backgroundColor: "#FFF" },
+              filterMode === "empty" && {
+                backgroundColor: "#FEF2F2",
+                borderColor: "#e5babaff",
+                shadowColor: "#EF4444",
+                shadowOpacity: 0.25,
+                shadowRadius: 12,
+                elevation: 6,
+              },
+            ]}
             activeOpacity={0.7}
           >
             <View style={[styles.statsIconBox, { backgroundColor: "rgba(239, 68, 68, 0.1)" }]}>
@@ -3607,194 +3588,262 @@ export default function BuildingScreen({ route }) {
         {/* CONDITIONALLY RENDER FLOOR OR LIST VIEW */}
         {viewMode === "floor" ? (
           <View style={styles.floorPlanRow}>
-            {/* LEFT FLOOR SIDEBAR */}
-            <View style={styles.floorSidebarCard}>
-              <ScrollView
-                ref={sidebarRef}
-                nestedScrollEnabled={true}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingVertical: 10, alignItems: "center" }}
-              >
-                {dynamicFloors.map((f, idx) => (
-                  <TouchableOpacity
-                    key={idx}
-                    onPress={() => handleSelectFloor(idx)}
-                    style={[
-                      styles.floorSidebarPill,
-                      activeIndex === idx && styles.floorSidebarPillActive,
-                    ]}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.floorSidebarPillText,
-                        activeIndex === idx && styles.floorSidebarPillTextActive,
-                      ]}
-                    >
-                      F{idx + 1}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-
-            {/* ROOM GRID SECTION */}
-            <ScrollView
-              ref={sliderRef}
-              horizontal
-              snapToInterval={snap}
-              decelerationRate="fast"
-              scrollEventThrottle={8}
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              onScroll={(e) => {
-                if (isManualScroll.current) return;
-                const x = e.nativeEvent.contentOffset.x;
-                const idx = Math.round(x / snap);
-                if (idx !== activeIndex && idx >= 0 && idx < dynamicFloors.length) {
-                  setActiveIndex(idx);
-                }
-              }}
-              onMomentumScrollEnd={(e) => {
-                isManualScroll.current = false;
-                const x = e.nativeEvent.contentOffset.x;
-                const idx = Math.round(x / snap);
-                if (idx >= 0 && idx < dynamicFloors.length) {
-                  setActiveIndex(idx);
-                  syncSidebar(idx);
-                }
-              }}
-            >
-              {dynamicFloors.map((item, index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.roomGridCard,
-                    {
-                      width: cardWidth,
-                      marginRight: index === dynamicFloors.length - 1 ? 0 : SPACING,
-                    },
-                  ]}
-                >
-                  <View style={styles.roomGridHeader}>
-                    <View style={{ flexDirection: "row", alignItems: "center" }}>
-                      <Ionicons name="layers-outline" size={18} color="#6C2BD9" style={{ marginRight: 6 }} />
-                      <Text style={styles.roomGridTitle}>Floor {index + 1}</Text>
-                    </View>
-                    <Text style={styles.roomGridSubtitle}>{(item.units || []).length} Rooms</Text>
-                  </View>
-
+            {filteredFloors.length === 0 ? (
+              <View style={{ flex: 1, padding: 40, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF", borderRadius: 24, marginHorizontal: 16, minHeight: 250, shadowColor: "#9E9E9E", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 }}>
+                <Ionicons name="business-outline" size={48} color="#C0B4F3" style={{ marginBottom: 12 }} />
+                <Text style={{ fontSize: 16, fontWeight: "600", color: "#212121", textAlign: "center" }}>
+                  No Floors with Matching Filter
+                </Text>
+                <Text style={{ fontSize: 13, color: "#757575", marginTop: 6, textAlign: "center" }}>
+                  There are currently no rooms or apartments matching "{filterMode === "occupied" ? "Occupied" : "Vacant"}".
+                </Text>
+              </View>
+            ) : (
+              <>
+                {/* LEFT FLOOR SIDEBAR */}
+                <View style={styles.floorSidebarCard}>
                   <ScrollView
-                    nestedScrollEnabled
+                    ref={sidebarRef}
+                    nestedScrollEnabled={true}
                     showsVerticalScrollIndicator={false}
-                    contentContainerStyle={{ paddingBottom: 20 }}
+                    contentContainerStyle={{ paddingVertical: 10, alignItems: "center" }}
                   >
-                    <View style={styles.roomCardGrid}>
-                      {(item.units || [])
-                        .filter((unit) => {
-                          const count = getCount(item.floor, unit.label);
-                          if (filterMode === "occupied") return count > 0;
-                          if (filterMode === "empty") return count === 0;
-                          return true;
-                        })
-                        .map((unit, i) => {
-                          const roomKey = `${item.floor}-${unit.label}`;
-                          const roomTenants = dataToRender[roomKey] || [];
-                          const count = roomTenants.length;
-                          const isOccupiedRoom = count > 0;
-
-                          // Dynamic state mapping matching mockup
-                          let badgeBg = "rgba(239, 68, 68, 0.1)";
-                          let badgeTextCol = "#EF4444";
-                          let statusText = "Vacant";
-                          let dotCol = "#22C55E";
-                          let paymentLabel = "Available for rent";
-                          let bedsLabel = stayType === "hostel" ? `${count}/${unit.beds} Beds` : stayType === "apartment" ? `${unit.type}` : `${unit.area} sq.ft`;
-
-                          if (isOccupiedRoom) {
-                            const isDue = parseInt(unit.label) % 3 === 0;
-                            if (isDue) {
-                              badgeBg = "rgba(245, 158, 11, 0.1)";
-                              badgeTextCol = "#F59E0B";
-                              statusText = "Due";
-                              dotCol = "#EF4444";
-                              paymentLabel = "Due 5 days";
-                            } else {
-                              badgeBg = "rgba(34, 197, 94, 0.1)";
-                              badgeTextCol = "#22C55E";
-                              statusText = "Occupied";
-                              dotCol = "#22C55E";
-                              paymentLabel = "Paid";
-                            }
-                          }
-
-                          // Get first tenant info
-                          const primaryTenant = roomTenants[0];
-                          const totalBeds = stayType === "hostel" ? (unit.beds || 0) : 1;
-                          const emptyBedsCount = Math.max(0, totalBeds - count);
-
-                          return (
-                            <TouchableOpacity
-                              key={unit.label || i}
-                              style={styles.premiumRoomCard}
-                              activeOpacity={0.8}
-                              onPress={() => {
-                                if (isOccupiedRoom) {
-                                  setSelectedRoom(unit.label);
-                                  setSelectedFloor(item.floor);
-                                  setTenantsList(roomTenants);
-                                  setTenantsListModalVisible(true);
-                                } else {
-                                  openTenantModal(item.floor, unit.label);
-                                }
-                              }}
-                            >
-                              {/* Top Row: Number & Status Badge */}
-                              <View style={styles.roomCardHeader}>
-                                <Text style={styles.roomNoText}>{unit.label}</Text>
-                                <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
-                                  <Text style={[styles.statusBadgeText, { color: badgeTextCol }]}>{statusText}</Text>
-                                </View>
-                              </View>
-
-                              {/* Middle Row: Beds count only */}
-                              <Text style={styles.bedsLabelText}>{bedsLabel}</Text>
-
-                              {/* Bottom Row: Action buttons only — name shows in modal on tap */}
-                              <View style={[styles.roomCardBottom, { justifyContent: "flex-end" }]}>
-                                {isOccupiedRoom && emptyBedsCount === 0 ? (
-                                  <View style={[styles.actionDotsBtn, { backgroundColor: "rgba(34, 197, 94, 0.1)" }]}>
-                                    <Ionicons name="checkmark-circle" size={16} color="#22C55E" />
-                                  </View>
-                                ) : (
-                                  <TouchableOpacity
-                                    onPress={(e) => {
-                                      e.stopPropagation();
-                                      openTenantModal(item.floor, unit.label);
-                                    }}
-                                    style={styles.cardAddBtn}
-                                    activeOpacity={0.7}
-                                  >
-                                    <Ionicons name="add" size={16} color="#6C2BD9" />
-                                  </TouchableOpacity>
-                                )}
-                              </View>
-                            </TouchableOpacity>
-                          );
-                        })}
-                    </View>
+                    {filteredFloors.map((f, idx) => (
+                      <TouchableOpacity
+                        key={idx}
+                        onPress={() => handleSelectFloor(idx)}
+                        style={[
+                          styles.floorSidebarPill,
+                          activeIndex === idx && styles.floorSidebarPillActive,
+                        ]}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.floorSidebarPillText,
+                            activeIndex === idx && styles.floorSidebarPillTextActive,
+                          ]}
+                        >
+                          F{f.floor.replace("Floor ", "")}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
                   </ScrollView>
                 </View>
-              ))}
-            </ScrollView>
+
+                {/* ROOM GRID SECTION */}
+                <ScrollView
+                  ref={sliderRef}
+                  horizontal
+                  snapToInterval={snap}
+                  decelerationRate="fast"
+                  scrollEventThrottle={8}
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="always"
+                  onScroll={(e) => {
+                    if (isManualScroll.current) return;
+                    const x = e.nativeEvent.contentOffset.x;
+                    const idx = Math.round(x / snap);
+                    if (idx !== activeIndex && idx >= 0 && idx < filteredFloors.length) {
+                      setActiveIndex(idx);
+                    }
+                  }}
+                  onMomentumScrollEnd={(e) => {
+                    isManualScroll.current = false;
+                    const x = e.nativeEvent.contentOffset.x;
+                    const idx = Math.round(x / snap);
+                    if (idx >= 0 && idx < filteredFloors.length) {
+                      setActiveIndex(idx);
+                      syncSidebar(idx);
+                    }
+                  }}
+                >
+                  {filteredFloors.map((item, index) => (
+                    <View
+                      key={index}
+                      style={[
+                        styles.roomGridCard,
+                        {
+                          width: cardWidth,
+                          marginRight: index === filteredFloors.length - 1 ? 0 : SPACING,
+                        },
+                      ]}
+                    >
+                      <View style={styles.roomGridHeader}>
+                        <View style={{ flexDirection: "row", alignItems: "center" }}>
+                          <Ionicons name="layers-outline" size={18} color="#6C2BD9" style={{ marginRight: 6 }} />
+                          <Text style={styles.roomGridTitle}>{item.floor}</Text>
+                        </View>
+                        <Text style={styles.roomGridSubtitle}>
+                          {
+                            (item.units || []).filter((unit) => {
+                              const count = getCount(item.floor, unit.label);
+                              if (filterMode === "occupied") return count > 0;
+                              if (filterMode === "empty") return count === 0;
+                              return true;
+                            }).length
+                          }{" "}
+                          {stayType === "hostel" ? "Rooms" : stayType === "apartment" ? "Flats" : "Sections"}
+                        </Text>
+                      </View>
+
+                      <ScrollView
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={{ paddingBottom: 20 }}
+                      >
+                        <View style={styles.roomCardGrid}>
+                          {(item.units || [])
+                            .filter((unit) => {
+                              const count = getCount(item.floor, unit.label);
+                              if (filterMode === "occupied") return count > 0;
+                              if (filterMode === "empty") return count === 0;
+                              return true;
+                            })
+                            .map((unit, i) => {
+                              const roomKey = `${item.floor}-${unit.label}`;
+                              const roomTenants = dataToRender[roomKey] || [];
+                              const count = roomTenants.length;
+                              const isOccupiedRoom = count > 0;
+                              const totalBeds = stayType === "hostel" ? (unit.beds || 0) : 1;
+                              const emptyBedsCount = Math.max(0, totalBeds - count);
+
+                              // Dynamic state mapping matching mockup
+                              let badgeBg = "rgba(239, 68, 68, 0.1)";
+                              let badgeTextCol = "#EF4444";
+                              let statusText = "Vacant";
+                              let dotCol = "#22C55E";
+                              let paymentLabel = "Available for rent";
+                              let bedsLabel = stayType === "hostel" ? `${count}/${unit.beds} Beds` : stayType === "apartment" ? `${unit.type}` : `${unit.area} sq.ft`;
+
+                              if (isOccupiedRoom) {
+                                const isDue = parseInt(unit.label) % 3 === 0;
+                                if (isDue) {
+                                  badgeBg = "rgba(245, 158, 11, 0.1)";
+                                  badgeTextCol = "#F59E0B";
+                                  statusText = "Due";
+                                  dotCol = "#EF4444";
+                                  paymentLabel = "Due 5 days";
+                                } else if (stayType === "hostel" && count < totalBeds) {
+                                  // Partial Occupancy
+                                  badgeBg = "rgba(245, 158, 11, 0.15)";
+                                  badgeTextCol = "#D97706";
+                                  statusText = "Partial";
+                                  dotCol = "#F59E0B";
+                                  paymentLabel = "Partially Occupied";
+                                } else {
+                                  badgeBg = "rgba(34, 197, 94, 0.1)";
+                                  badgeTextCol = "#22C55E";
+                                  statusText = "Occupied";
+                                  dotCol = "#22C55E";
+                                  paymentLabel = "Paid";
+                                }
+                              }
+
+                              // Get first tenant info
+                              const primaryTenant = roomTenants[0];
+
+                              return (
+                                <TouchableOpacity
+                                  key={unit.label || i}
+                                  style={styles.premiumRoomCard}
+                                  activeOpacity={0.8}
+                                  onPress={() => {
+                                    if (isOccupiedRoom) {
+                                      setSelectedRoom(unit.label);
+                                      setSelectedFloor(item.floor);
+                                      setTenantsList(roomTenants);
+                                      setTenantsListModalVisible(true);
+                                    } else {
+                                      openTenantModal(item.floor, unit.label);
+                                    }
+                                  }}
+                                >
+                                  {/* Top Row: Number & Status Badge */}
+                                  <View style={styles.roomCardHeader}>
+                                    <Text style={styles.roomNoText}>{unit.label}</Text>
+                                    <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
+                                      <Text style={[styles.statusBadgeText, { color: badgeTextCol }]}>{statusText}</Text>
+                                    </View>
+                                  </View>
+
+                                  {/* Middle Row: Beds count only */}
+                                  <Text style={styles.bedsLabelText}>{bedsLabel}</Text>
+
+                                  {/* Bottom Row: Action buttons only — name shows in modal on tap */}
+                                  <View style={[styles.roomCardBottom, { justifyContent: "flex-end" }]}>
+                                    {isOccupiedRoom && emptyBedsCount === 0 ? (
+                                      <View style={[styles.actionDotsBtn, { backgroundColor: "rgba(34, 197, 94, 0.1)" }]}>
+                                        <Ionicons name="checkmark-circle" size={16} color="#22C55E" />
+                                      </View>
+                                    ) : (
+                                      <TouchableOpacity
+                                        onPress={(e) => {
+                                          e.stopPropagation();
+                                          openTenantModal(item.floor, unit.label);
+                                        }}
+                                        style={styles.cardAddBtn}
+                                        activeOpacity={0.7}
+                                      >
+                                        <Ionicons name="add" size={16} color="#6C2BD9" />
+                                      </TouchableOpacity>
+                                    )}
+                                  </View>
+                                </TouchableOpacity>
+                              );
+                            })}
+                        </View>
+                      </ScrollView>
+                    </View>
+                  ))}
+                </ScrollView>
+              </>
+            )}
           </View>
         ) : (
           /* LIST VIEW SECTION */
           <View style={styles.listViewContainer}>
-            {Object.entries(dataToRender).flatMap(([key, list]) => {
-              const [floorName, roomLabel] = key.split("-");
-              return list.map((t, idx) => (
-                <View key={`${key}-${idx}`} style={styles.listTenantCard}>
+            {(() => {
+              // 1. Get filtered list of tenants based on filterMode
+              const tenantsList = Object.entries(dataToRender).flatMap(([key, list]) => {
+                const [floorName, roomLabel] = key.split("-");
+                if (filterMode === "empty") {
+                  return [];
+                }
+                return list.map((t) => ({
+                  ...t,
+                  roomKey: key,
+                  floorName,
+                  roomLabel,
+                }));
+              });
+
+              // 2. If no tenants in this mode, show beautiful empty states
+              if (tenantsList.length === 0) {
+                if (filterMode === "empty") {
+                  return (
+                    <View style={styles.emptyListCard}>
+                      <Ionicons name="home-outline" size={48} color="#EF4444" style={{ marginBottom: 12 }} />
+                      <Text style={[styles.emptyListText, { fontWeight: "bold", color: "#111827" }]}>
+                        No occupants in vacant units
+                      </Text>
+                      <Text style={[styles.emptyListText, { fontSize: 13, color: "#6B7280", marginTop: 4 }]}>
+                        Switch to Floor View to allot these vacant units.
+                      </Text>
+                    </View>
+                  );
+                }
+                return (
+                  <View style={styles.emptyListCard}>
+                    <Ionicons name="people-outline" size={48} color="#9CA3AF" style={{ marginBottom: 12 }} />
+                    <Text style={styles.emptyListText}>No tenants registered in the building</Text>
+                  </View>
+                );
+              }
+
+              // 3. Render the filtered list of tenants
+              return tenantsList.map((t, idx) => (
+                <View key={`${t.roomKey}-${idx}`} style={styles.listTenantCard}>
                   <View style={styles.listTenantTop}>
                     <View style={styles.listAvatar}>
                       <Text style={styles.listAvatarText}>
@@ -3804,7 +3853,7 @@ export default function BuildingScreen({ route }) {
                     <View style={{ flex: 1, marginLeft: 12 }}>
                       <Text style={styles.listTenantName}>{t.name}</Text>
                       <Text style={styles.listTenantDetails}>
-                        {floorName} • {stayType === "hostel" ? `Room ${roomLabel}` : stayType === "apartment" ? `Flat ${roomLabel}` : `Section ${roomLabel}`}
+                        {t.floorName} • {stayType === "hostel" ? `Room ${t.roomLabel}` : stayType === "apartment" ? `Flat ${t.roomLabel}` : `Section ${t.roomLabel}`}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -3857,80 +3906,7 @@ export default function BuildingScreen({ route }) {
                   </View>
                 </View>
               ));
-            }).length === 0 ? (
-              <View style={styles.emptyListCard}>
-                <Ionicons name="people-outline" size={48} color="#9CA3AF" />
-                <Text style={styles.emptyListText}>No tenants registered in the building</Text>
-              </View>
-            ) : (
-              Object.entries(dataToRender).flatMap(([key, list]) => {
-                const [floorName, roomLabel] = key.split("-");
-                return list.map((t, idx) => (
-                  <View key={`${key}-${idx}`} style={styles.listTenantCard}>
-                    <View style={styles.listTenantTop}>
-                      <View style={styles.listAvatar}>
-                        <Text style={styles.listAvatarText}>
-                          {(t.name || "T").charAt(0).toUpperCase()}
-                        </Text>
-                      </View>
-                      <View style={{ flex: 1, marginLeft: 12 }}>
-                        <Text style={styles.listTenantName}>{t.name}</Text>
-                        <Text style={styles.listTenantDetails}>
-                          {floorName} • {stayType === "hostel" ? `Room ${roomLabel}` : stayType === "apartment" ? `Flat ${roomLabel}` : `Section ${roomLabel}`}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => {
-                          const tel = `tel:${t.phone}`;
-                          Linking.openURL(tel).catch(() => { });
-                        }}
-                        style={styles.listCallBtn}
-                        activeOpacity={0.7}
-                      >
-                        <Ionicons name="call" size={18} color="#22C55E" />
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.listSeparator} />
-
-                    <View style={styles.listTenantBottom}>
-                      <View style={{ flexDirection: "row", gap: 12 }}>
-                        {!!t.rent && (
-                          <View style={styles.listMetaPill}>
-                            <Ionicons name="cash" size={14} color="#6C2BD9" />
-                            <Text style={styles.listMetaText}>₹{t.rent}</Text>
-                          </View>
-                        )}
-                        {!!t.bed && stayType === "hostel" && (
-                          <View style={styles.listMetaPill}>
-                            <Ionicons name="bed" size={14} color="#8B5CF6" />
-                            <Text style={styles.listMetaText}>Bed {t.bed}</Text>
-                          </View>
-                        )}
-                      </View>
-
-                      <View style={{ flexDirection: "row", gap: 10 }}>
-                        <TouchableOpacity
-                          onPress={() => editTenant(t)}
-                          style={[styles.listActionBtn, { backgroundColor: "rgba(108, 43, 217, 0.08)" }]}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons name="create-outline" size={16} color="#6C2BD9" />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => deleteTenant(t)}
-                          style={[styles.listActionBtn, { backgroundColor: "rgba(239, 68, 68, 0.08)" }]}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons name="trash-outline" size={16} color="#EF4444" />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  </View>
-                ));
-              })
-            )}
+            })()}
           </View>
         )}
       </ScrollView>
@@ -3960,11 +3936,7 @@ export default function BuildingScreen({ route }) {
                 </View>
                 <TouchableOpacity
                   style={[styles.modalCloseBtn, { backgroundColor: "rgba(255,255,255,0.2)" }]}
-                  onPress={() => {
-                    setModalVisible(false);
-                    setEditingTenant(null);
-                    setIdOpenUri("");
-                  }}
+                  onPress={() => setModalVisible(false)}
                 >
                   <Ionicons name="close" size={24} color={COLORS.WHITE} />
                 </TouchableOpacity>
@@ -5227,6 +5199,8 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 8,
     elevation: 4,
+    borderWidth: 2.5,
+    borderColor: "#FFF",
   },
   statsIconBox: {
     width: 32,

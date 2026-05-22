@@ -25,6 +25,7 @@ import TenantIssuesScreen from "../screens/tenant/TenantIssuesScreen";
 import TenantPaymentScreen from "../screens/tenant/TenantPaymentScreen";
 import TenantProfileScreen from "../screens/tenant/TenantProfileScreen";
 import OwnerHomeScreen from "../screens/owner/OwnerHomeScreen";
+import OwnerEditTenantScreen from "../screens/owner/OwnerEditTenantScreen";
 import PaymentScreen from "../screens/tenant/PaymentScreen";
 import WelcomeScreen from "../screens/tenant/WelcomeScreen";
  
@@ -39,6 +40,7 @@ export default function MainNavigator() {
 <Stack.Screen name="WelcomeScreen" component={WelcomeScreen} />
       
 <Stack.Screen name="OwnerHomeScreen" component={OwnerHomeScreen}/>
+<Stack.Screen name="OwnerEditTenantScreen" component={OwnerEditTenantScreen}/>
       <Stack.Screen name="OwnerLoginScreen" component={OwnerLoginScreen} />
      {/* <Stack.Screen name="Loading" component={LoadingScreen} /> */}
 <Stack.Screen name="ForgetPasswordScreen" component={ForgetPasswordScreen}/>
